@@ -164,6 +164,23 @@ for (const name of CASES) {
   }
 }
 
+// Tooltips: with no host CSS, a card in the page's font that reads in
+// light and dark (dbox's default, overridable by any .d3-tip rule).
+for (const dark of [false, true]) {
+  test(`tooltip ${dark ? 'dark' : 'light'}: a readable card by default`, async ({ page }) => {
+    await openCase(page, 'bars', { dark });
+    await page.hover('#chart rect.bar >> nth=10');
+    const tip = await page.waitForSelector('.d3-tip', { state: 'visible', timeout: 3000 });
+    const s = await tip.evaluate((el) => {
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundColor, color: cs.color, family: cs.fontFamily, body: getComputedStyle(document.body).fontFamily };
+    });
+    expect(s.bg, 'tooltip background').not.toBe('rgba(0, 0, 0, 0)');
+    expect(s.bg, 'tooltip background differs from its text').not.toBe(s.color);
+    expect(s.family, "tooltip in the page's font").toBe(s.body);
+  });
+}
+
 // Year ticks in a time zone whose 1920 offset has seconds (Chile, −4:42:45).
 // d3 4.13's own d3-time 1.0.8 rounds minutes in UTC and labels the tick ":00".
 // Fixed by d3-time 1.1 and by the d3 7 upgrade (dboxjs/core#74); expected to
