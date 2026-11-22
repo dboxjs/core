@@ -123,6 +123,7 @@
         .bindTo('#chart')
         .data({ raw: wideByArea() })
         .legend(key(RACES));
+      if (G.checkbox) c.legendType('checkbox');
       c.layer(dbox.bars).stackBy(RACES).x('area').fill('area').colors(CAT.slice(0, 5));
       c.draw();
     },

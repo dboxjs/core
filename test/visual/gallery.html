@@ -36,8 +36,20 @@
   window.GALLERY = {
     chart: params.get('chart') || 'timeline',
     before: params.has('before'),
-    dark: params.has('dark')
+    dark: params.has('dark'),
+    // A host asking for checkboxes (the Vpress editor), whose container
+    // (.empty-chart) has no height of its own yet when the chart draws.
+    checkbox: params.has('checkbox')
   };
+  if (window.GALLERY.checkbox) {
+    // dbox sizes a checkbox legend from the first .empty-chart on the page;
+    // in the Vpress editor that element is a few px tall when the chart
+    // draws. Reproduce it with a short one ahead of the chart.
+    var decoy = document.createElement('div');
+    decoy.className = 'empty-chart';
+    decoy.style.height = '8px';
+    document.body.insertBefore(decoy, document.getElementById('chart'));
+  }
   if (window.GALLERY.dark) document.body.classList.add('dark');
   document.write('<script src="' + (window.GALLERY.before ? 'vendor/dbox-0.1.9.js' : '/dist/dbox.js') + '"><\/script>');
 </script>

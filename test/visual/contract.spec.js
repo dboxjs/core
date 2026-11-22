@@ -181,6 +181,15 @@ for (const dark of [false, true]) {
   });
 }
 
+// A host that asks for a checkbox legend (the Vpress editor) gets one row per
+// series, whatever height its container has when the chart draws.
+test('checkbox legend: a row per series when a host asks for it', async ({ page }) => {
+  const errors = await openCase(page, 'stacked', { checkbox: true });
+  expect(errors, 'page errors').toEqual([]);
+  const rows = await page.$$eval('#chart .legend-checkbox', (rs) => rs.map((r) => r.textContent.trim()));
+  expect(rows).toEqual(['White', 'Pardo', 'Black', 'Asian', 'Indigenous']);
+});
+
 // Year ticks in a time zone whose 1920 offset has seconds (Chile, −4:42:45).
 // d3 4.13's own d3-time 1.0.8 rounds minutes in UTC and labels the tick ":00".
 // Fixed by d3-time 1.1 and by the d3 7 upgrade (dboxjs/core#74); expected to

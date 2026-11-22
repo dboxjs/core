@@ -11,7 +11,7 @@ const CASES = ['columns', 'bars', 'stacked', 'timeline', 'heatmap', 'scatter', '
  * Map tiles are answered with a blank image: no network in tests.
  * @returns {Promise<string[]>} errors from the page
  */
-async function openCase(page, name, { dark = false, before = false } = {}) {
+async function openCase(page, name, { dark = false, before = false, checkbox = false } = {}) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => {
@@ -20,7 +20,7 @@ async function openCase(page, name, { dark = false, before = false } = {}) {
   await page.route(/tile\.openstreetmap|tile\.osm|basemaps|tiles?\./, (r) =>
     r.fulfill({ body: BLANK_TILE, contentType: 'image/png' })
   );
-  const q = 'chart=' + name + (dark ? '&dark' : '') + (before ? '&before' : '');
+  const q = 'chart=' + name + (dark ? '&dark' : '') + (before ? '&before' : '') + (checkbox ? '&checkbox' : '');
   await page.goto('/test/visual/gallery.html?' + q);
   await page.waitForFunction(() => window.__drawn === true, null, { timeout: 15000 });
   // Let transitions settle.

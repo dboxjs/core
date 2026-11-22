@@ -462,18 +462,27 @@
         lineNumber = 0,
         lineHeight = 0.7,
         //ems
-        scrollTop = 0;
+        scrollTop = 0,
+        // The height the rows may take, from the chart's own size. Without it
+        // the scroller measures the first .empty-chart on the page, which may
+        // be another element, or this one before the host has laid it out.
+        availableHeight = null;
 
       function virtualscroller(container) {
         function render(resize) {
           if (resize) {
-            /*
-             * Tested values:
-             * 240 -> 9 rows
-             * 170 -> 13 rows
-             */
-            viewportHeight = parseInt(viewport.style('height')) - 170;
-            visibleRows = Math.ceil(viewportHeight / rowHeight);
+            if (availableHeight !== null) {
+              // Rows are drawn 21 px apart (see the transforms below).
+              visibleRows = Math.max(1, Math.floor(availableHeight / 21));
+            } else {
+              /*
+               * Tested values:
+               * 240 -> 9 rows
+               * 170 -> 13 rows
+               */
+              viewportHeight = parseInt(viewport.style('height')) - 170;
+              visibleRows = Math.ceil(viewportHeight / rowHeight);
+            }
           }
           var lastPosition = position;
           if (position < data.length && position >= 0 && scrollTop < 0) {
@@ -659,6 +668,12 @@
       virtualscroller.svg = function (_) {
         if (!arguments.length) return svg;
         svg = _;
+        return virtualscroller;
+      };
+
+      virtualscroller.availableHeight = function (_) {
+        if (!arguments.length) return availableHeight;
+        availableHeight = _ === null ? null : +_;
         return virtualscroller;
       };
 
@@ -1778,6 +1793,14 @@
           .svg(vm._fullSvg)
           .totalRows(vm._config.legend.length)
           .viewport(d3.select('.empty-chart'))
+          // The chart's own height below the legend title, less room for the
+          // scroll hint, rather than whatever .empty-chart measures.
+          .availableHeight(
+            Math.max(
+              21,
+              vm._config.size.height - marginTop - lineNumber * 14 - 30
+            )
+          )
           .lineNumber(lineNumber);
 
         virtualScroller.data(vm._config.legend, function (d) {
