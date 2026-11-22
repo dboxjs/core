@@ -5,6 +5,11 @@
 //   npm run test:update           re-record the screenshots after a deliberate change
 const { defineConfig, devices } = require('@playwright/test');
 
+// The static server is reused when one is already up, so a second checkout
+// (a git worktree, say) must use its own port, or it tests the other one's
+// files: DBOX_TEST_PORT=8767 npm test.
+const port = Number(process.env.DBOX_TEST_PORT || 8766);
+
 module.exports = defineConfig({
   testDir: 'test/visual',
   testMatch: /.*\.spec\.js$/,
@@ -18,7 +23,7 @@ module.exports = defineConfig({
     toHaveScreenshot: { threshold: 0.05, maxDiffPixelRatio: 0.002, animations: 'disabled' }
   },
   use: {
-    baseURL: 'http://127.0.0.1:8766',
+    baseURL: `http://127.0.0.1:${port}`,
     // Fixed so screenshots match on any machine. One test checks a real
     // time zone on purpose (see contract.spec.js).
     timezoneId: 'UTC',
@@ -30,7 +35,8 @@ module.exports = defineConfig({
   ],
   webServer: {
     command: 'node test/visual/serve.cjs',
-    url: 'http://127.0.0.1:8766/test/visual/gallery.html',
+    env: { PORT: String(port) },
+    url: `http://127.0.0.1:${port}/test/visual/gallery.html`,
     reuseExistingServer: true
   }
 });
