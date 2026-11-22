@@ -3526,23 +3526,36 @@
           labels.style('display', 'none');
         }
       }
-      // Bars: a value that would run past the chart's edge (a phone, say) goes
-      // inside the end of its bar, in ink that reads on the bar.
+      // Bars (horizontal): each value centred on its bar, just past the end
+      // for a positive value and just before it for a negative one. A value
+      // that would leave the plot (past the chart's right edge, or into the
+      // category names on the left) goes inside the end of its bar instead, in
+      // ink that reads on the bar.
       if (vm._scales.y.step && !vm._scales.x.step) {
-        var svgNode = vm.chart.svg().node().ownerSVGElement;
-        var right = svgNode ? svgNode.getBoundingClientRect().right : Infinity;
+        var band = vm._scales.y.bandwidth();
+        var rightEdge = vm.chart.width + vm._config.size.margin.right;
         labels.each(function (d) {
-          if (this.getBoundingClientRect().right <= right - 1) return;
           var v = +d[vm._config.x];
-          d3.select(this)
-            .classed('dbox-on-mark', true)
+          var end = vm._scales.x(v);
+          var label = d3
+            .select(this)
             .attr('transform', null)
-            .attr('x', vm._scales.x(v) + (v < 0 ? 6 : -6))
-            .attr('text-anchor', v < 0 ? 'start' : 'end')
-            .style(
-              'fill',
-              vm.utils.inkOn(vm._scales.color(d[vm._config.fill]))
-            );
+            .attr('y', vm._scales.y(d[vm._config.y]) + band / 2)
+            .attr('dy', '0.35em')
+            .attr('x', v < 0 ? end - 6 : end + 6)
+            .attr('text-anchor', v < 0 ? 'end' : 'start');
+          var w = this.getComputedTextLength();
+          var leaves = v < 0 ? end - 6 - w < 0 : end + 6 + w > rightEdge;
+          if (leaves) {
+            label
+              .classed('dbox-on-mark', true)
+              .attr('x', v < 0 ? end + 6 : end - 6)
+              .attr('text-anchor', v < 0 ? 'start' : 'end')
+              .style(
+                'fill',
+                vm.utils.inkOn(vm._scales.color(d[vm._config.fill]))
+              );
+          }
         });
       }
 
@@ -4071,9 +4084,12 @@
         })
         .enter()
         .append('rect')
-        // A hairline in the page's surface colour between stacked segments.
+        // A hairline in the page's surface colour between stacked segments,
+        // except on slivers it would erase.
         .style('stroke', 'var(--dbox-surface, Canvas)')
-        .attr('stroke-width', 1)
+        .attr('stroke-width', function (d) {
+          return Math.abs(vm._scales.y(d[0]) - vm._scales.y(d[1])) >= 3 ? 1 : 0;
+        })
         .attr('y', function (d) {
           return vm._scales.y(d[1]);
         })
@@ -4167,7 +4183,9 @@
         .enter()
         .append('rect')
         .style('stroke', 'var(--dbox-surface, Canvas)')
-        .attr('stroke-width', 1)
+        .attr('stroke-width', function (d) {
+          return Math.abs(vm._scales.x(d[1]) - vm._scales.x(d[0])) >= 3 ? 1 : 0;
+        })
         .attr('y', function (d) {
           return vm._scales.y(d.data[vm._config.y]);
         })
@@ -10017,6 +10035,14 @@
           minZero: true,
         };
         vm._scales.x = vm.utils.generateScale(vm._data, config);
+        // The columns fill the width: the domain ends at the real total, not
+        // at a rounded-up tick (which left an empty strip on the right).
+        vm._scales.x.domain([
+          0,
+          d3.max(vm._data, function (d) {
+            return +d.x1;
+          }) || 1,
+        ]);
 
         config = {
           column: vm._config.value,
@@ -10040,6 +10066,14 @@
           minZero: true,
         };
         vm._scales.x = vm.utils.generateScale(vm._data, config);
+        // The columns fill the width: the domain ends at the real total, not
+        // at a rounded-up tick (which left an empty strip on the right).
+        vm._scales.x.domain([
+          0,
+          d3.max(vm._data, function (d) {
+            return +d.x1;
+          }) || 1,
+        ]);
 
         /* Generate y scale */
         config = {
@@ -10167,20 +10201,32 @@
           return b.width - a.width;
         })
         .forEach(function (item) {
+          var collides = function collides(r) {
+            return kept.some(function (k) {
+              return (
+                r.left < k.right + 4 &&
+                r.right + 4 > k.left &&
+                r.top < k.bottom &&
+                r.bottom > k.top
+              );
+            });
+          };
           var r = item.node.getBoundingClientRect();
-          var hit = kept.some(function (k) {
-            return (
-              r.left < k.right + 4 &&
-              r.right + 4 > k.left &&
-              r.top < k.bottom &&
-              r.bottom > k.top
+          if (collides(r)) {
+            // One row lower, below the other names, before giving up on it.
+            d3.select(item.node).attr(
+              'transform',
+              'translate(0,' + Math.ceil(r.height + 2) + ')'
             );
-          });
-          if (hit) {
-            d3.select(item.node).style('display', 'none');
-          } else {
-            kept.push(r);
+            r = item.node.getBoundingClientRect();
+            if (collides(r)) {
+              d3.select(item.node)
+                .attr('transform', null)
+                .style('display', 'none');
+              return;
+            }
           }
+          kept.push(r);
         });
     };
 
@@ -10393,7 +10439,13 @@
           return h;
         })
         .style('stroke', 'var(--dbox-surface, Canvas)')
-        .attr('stroke-width', 1)
+        // A hairline between segments, except on slivers it would erase.
+        .attr('stroke-width', function (d) {
+          var h =
+            vm._scales.y(d[0][0] / d[0].data.totalCollapse) -
+            vm._scales.y(d[0][1] / d[0].data.totalCollapse);
+          return h >= 3 ? 1 : 0;
+        })
         .attr('fill', function (d) {
           return vm._scales.color(d[vm._config.fill]);
         })
