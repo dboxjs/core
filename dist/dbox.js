@@ -1610,6 +1610,15 @@
         virtualScroller,
         legendX = vm._config.size.width - vm._config.size.margin.right + 10,
         marginTop = vm._config.size.margin.top + 10;
+      // A single series needs no key: the title names it (#75). A host that
+      // asks for checkboxes (to filter) still gets them.
+      if (
+        vm._config.legendType !== 'checkbox' &&
+        Array.isArray(vm._config.legend) &&
+        vm._config.legend.length < 2
+      ) {
+        return;
+      }
       // Set color domain
       if (!vm._scales.color && vm._config.colors) {
         vm._scales.color = d3.scaleOrdinal(vm._config.colors);
@@ -1622,9 +1631,13 @@
         );
       }
       // Create information tips for each legend
-      var legendTip = vm.helper.utils.d3.tip().html(function (d) {
-        return '<div class="title-tip">' + (d.name || d) + '</div>';
-      });
+      // d3-tip adds no class: without one these drew as bare text.
+      var legendTip = vm.helper.utils.d3
+        .tip()
+        .attr('class', 'd3-tip title-tip')
+        .html(function (d) {
+          return '<div class="title-tip">' + (d.name || d) + '</div>';
+        });
       vm._fullSvg.call(legendTip);
 
       // Draw legend, defaults to right
@@ -2082,9 +2095,12 @@
        */
 
       //Axes tooltip
-      var axesTip = vm.helper.utils.d3.tip().html(function (d) {
-        return '<div class="title-tip">' + d + '</div>';
-      });
+      var axesTip = vm.helper.utils.d3
+        .tip()
+        .attr('class', 'd3-tip title-tip')
+        .html(function (d) {
+          return '<div class="title-tip">' + d + '</div>';
+        });
 
       if (
         (!vm._config.yAxis ||
@@ -7070,9 +7086,12 @@
       //Call the tip
       vm.chart.svg().call(vm._tip);
 
-      var axesTip = vm.utils.d3.tip().html(function (d) {
-        return '<div class="title-tip">' + d + '</div>';
-      });
+      var axesTip = vm.utils.d3
+        .tip()
+        .attr('class', 'd3-tip title-tip')
+        .html(function (d) {
+          return '<div class="title-tip">' + d + '</div>';
+        });
       vm.chart.svg().call(axesTip);
 
       vm._yLabels = vm.chart
@@ -7501,6 +7520,10 @@
       legend
         .select('.legend-title')
         .attr('transform', 'translate(0,' + -extra + ')');
+      legend
+        .select('.legend-background')
+        .attr('y', -25 - extra)
+        .attr('height', vm._config.size.height * 0.8 + 40 + extra);
 
       var quantiles = legend
         .selectAll('.quantile')
@@ -10237,7 +10260,7 @@
 
       var axesTip = vm.utils.d3
         .tip()
-        .attr('class', 'title-tip')
+        .attr('class', 'd3-tip title-tip')
         .html(function (d) {
           return d[vm._config.category];
         });
@@ -10369,7 +10392,7 @@
 
       var axesTip = vm.utils.d3
         .tip()
-        .attr('class', 'title-tip')
+        .attr('class', 'd3-tip title-tip')
         .html(function (d) {
           return d[vm._config.category];
         });
