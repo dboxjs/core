@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dbox visual gallery</title>
+<link rel="stylesheet" href="/node_modules/leaflet/dist/leaflet.css">
+<style>
+  /*
+   * A plain host page. dbox should take its font and colours with no
+   * addStyle call. ?dark gives the page a dark theme the way a host would:
+   * text and background on the page, nothing passed to dbox.
+   */
+  body { margin: 0; padding: 16px; font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: #1f1f1d; background: #fcfcfb; }
+  body.dark { color: #f0efec; background: #1a1a19; color-scheme: dark; --dbox-surface: #1a1a19; }
+  #chart { width: 100%; min-width: 0; position: relative; }
+  #chart svg { overflow: visible; }
+  .leaflet-container { background: transparent; }
+</style>
+</head>
+<body>
+<div id="chart"></div>
+<script src="/node_modules/d3/build/d3.js"></script>
+<script src="/node_modules/lodash/lodash.js"></script>
+<script src="/node_modules/topojson/dist/topojson.js"></script>
+<script src="/node_modules/d3-tip/dist/index.js"></script>
+<script src="/node_modules/leaflet/dist/leaflet-src.js"></script>
+<script>
+  // The UMD bundle require()s d3-tip and leaflet at load time.
+  window.require = function (name) {
+    if (name === 'd3-tip') return d3.tip;
+    if (name === 'leaflet') return window.L;
+    throw new Error('require(' + name + ')');
+  };
+  var params = new URLSearchParams(location.search);
+  window.GALLERY = {
+    chart: params.get('chart') || 'timeline',
+    before: params.has('before'),
+    dark: params.has('dark')
+  };
+  if (window.GALLERY.dark) document.body.classList.add('dark');
+  document.write('<script src="' + (window.GALLERY.before ? 'vendor/dbox-0.1.9.js' : '/dist/dbox.js') + '"><\/script>');
+</script>
+<script src="fixtures.js"></script>
+<script src="cases.js"></script>
+</body>
+</html>

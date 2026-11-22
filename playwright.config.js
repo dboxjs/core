@@ -1,0 +1,33 @@
+// Browser tests for dbox (they replace the abandoned PhantomJS setup).
+// dbox measures rendered text to fit labels, so it is tested in a real
+// browser: headless Chromium through Playwright.
+//   npm test                      contract checks + screenshots
+//   npm run test:update           re-record the screenshots after a deliberate change
+const { defineConfig, devices } = require('@playwright/test');
+
+module.exports = defineConfig({
+  testDir: 'test/visual',
+  testMatch: /.*\.spec\.js$/,
+  fullyParallel: true,
+  reporter: [['list']],
+  snapshotPathTemplate: '{testDir}/__screenshots__/{arg}-{projectName}{ext}',
+  expect: {
+    toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled' }
+  },
+  use: {
+    baseURL: 'http://127.0.0.1:8766',
+    // Fixed so screenshots match on any machine. One test checks a real
+    // time zone on purpose (see contract.spec.js).
+    timezoneId: 'UTC',
+    locale: 'en-US'
+  },
+  projects: [
+    { name: 'desktop', use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 900 } } },
+    { name: 'phone', use: { ...devices['Desktop Chrome'], viewport: { width: 390, height: 844 } } }
+  ],
+  webServer: {
+    command: 'node test/visual/serve.cjs',
+    url: 'http://127.0.0.1:8766/test/visual/gallery.html',
+    reuseExistingServer: true
+  }
+});

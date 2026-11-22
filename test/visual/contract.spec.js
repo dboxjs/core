@@ -1,0 +1,178 @@
+// The look dbox promises a host (dboxjs/core#75), checked on every chart type
+// in light and dark, at 1280 px and 390 px. Each check reads the drawn SVG, so
+// it holds whatever the data or the chart type.
+const { test, expect } = require('@playwright/test');
+const { CASES, openCase } = require('./helpers');
+
+/** Everything the checks need, read from the page in one pass. */
+function readChart() {
+  const root = document.getElementById('chart');
+  const bodyStyle = getComputedStyle(document.body);
+
+  function visible(el) {
+    if (!el.getClientRects().length) return false;
+    for (let n = el; n && n !== root; n = n.parentElement) {
+      const s = getComputedStyle(n);
+      if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0) return false;
+      if (n.getAttribute && n.getAttribute('opacity') === '0') return false;
+    }
+    return true;
+  }
+  function rgb(str) {
+    const m = str.match(/rgba?\(([^)]+)\)/);
+    if (!m) return null;
+    const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return { r: p[0], g: p[1], b: p[2], a: p.length > 3 ? p[3] : 1 };
+  }
+  function lum(c) {
+    const f = (v) => {
+      v /= 255;
+      return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b);
+  }
+  const bg = rgb(bodyStyle.backgroundColor);
+  function contrast(fill) {
+    const c = rgb(fill);
+    if (!c || !bg) return null;
+    // Blend a translucent fill over the page.
+    const mix = {
+      r: c.r * c.a + bg.r * (1 - c.a),
+      g: c.g * c.a + bg.g * (1 - c.a),
+      b: c.b * c.a + bg.b * (1 - c.a)
+    };
+    const a = lum(mix);
+    const b = lum(bg);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  // Text outside the plotted marks: axes, legends, titles, labels. Text inside
+  // a filled mark (a heatmap cell, a bar segment) is judged against the mark,
+  // not the page, and is left to the screenshots.
+  const texts = [...root.querySelectorAll('svg text, .leaflet-marker-icon, .leaflet-tooltip')]
+    .filter((t) => t.textContent.trim() !== '' && visible(t))
+    .map((t) => {
+      const s = getComputedStyle(t);
+      const r = t.getBoundingClientRect();
+      const cls = (t.getAttribute('class') || '') + ' ' + (t.parentElement.getAttribute('class') || '');
+      return {
+        text: t.textContent.trim(),
+        cls,
+        family: s.fontFamily,
+        weight: Number(s.fontWeight),
+        fill: s.fill && s.fill !== 'none' ? s.fill : s.color,
+        transform: t.getAttribute('transform') || '',
+        box: { x: r.x, y: r.y, w: r.width, h: r.height },
+        // Drawn on a filled mark (a stacked segment, a map region): its
+        // contrast is against the mark, so the page-contrast rule skips it.
+        // (.dbox-on-mark: dbox picks that text's ink for its mark, see inkOn.)
+        onMark: !!t.closest('.division, .leaflet-zoom-animated, .dbox-on-mark'),
+        title: /legend-title|axis-title|title/.test(cls)
+      };
+    });
+
+  const domains = [...root.querySelectorAll('svg .domain')].filter(visible).map((d) => parseFloat(getComputedStyle(d).strokeWidth));
+  return {
+    bodyFamily: bodyStyle.fontFamily,
+    texts: texts.map((t) => Object.assign(t, { contrast: contrast(t.fill) })),
+    domains,
+    checkboxes: root.querySelectorAll('.legend-checkbox').length,
+    chartBox: (() => {
+      const r = root.getBoundingClientRect();
+      return { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+    })(),
+    pageWidth: document.documentElement.scrollWidth,
+    viewport: window.innerWidth,
+    heatCells: [...root.querySelectorAll('.grid-cell')].slice(0, 50).map((c) => ({
+      rx: Number(c.getAttribute('rx') || 0),
+      stroke: getComputedStyle(c).stroke === 'none' ? 0 : parseFloat(getComputedStyle(c).strokeWidth) || 0
+    })),
+    timelineDots: [...root.querySelectorAll('.dot')].filter(visible).length,
+    inlineOpacityDots: [...root.querySelectorAll('circle')].filter((c) => c.style.opacity !== '').length
+  };
+}
+
+function overlaps(texts) {
+  const found = [];
+  // Every label counts here, on a mark or not: none may sit on another.
+  const free = texts;
+  for (let i = 0; i < free.length; i++) {
+    for (let j = i + 1; j < free.length; j++) {
+      const a = free[i].box;
+      const b = free[j].box;
+      const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+      const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+      // Glyph boxes include line spacing; a few px² of touch is not a collision.
+      if (w > 1 && h > 3 && w * h > 12) found.push(free[i].text + ' × ' + free[j].text);
+    }
+  }
+  return found;
+}
+
+for (const name of CASES) {
+  for (const dark of [false, true]) {
+    test(`${name} ${dark ? 'dark' : 'light'}: draws with the host's look`, async ({ page }) => {
+      const errors = await openCase(page, name, { dark });
+      expect(errors, 'page errors').toEqual([]);
+      const c = await page.evaluate(readChart);
+
+      // 1. Type: the page's font, regular weight except titles.
+      const svgTexts = c.texts.filter((t) => !/leaflet/.test(t.cls));
+      const foreign = [...new Set(svgTexts.filter((t) => t.family !== c.bodyFamily).map((t) => t.family + ' on "' + t.text + '"'))].slice(0, 3);
+      expect.soft(foreign, "text not in the page's font").toEqual([]);
+      const heavy = c.texts.filter((t) => !t.title && t.weight >= 600).map((t) => t.text);
+      expect.soft(heavy, 'bold text that is not a title').toEqual([]);
+
+      // 2. Axes: 1 px at most.
+      for (const w of c.domains) expect.soft(w, 'axis line width').toBeLessThanOrEqual(1);
+
+      // 3. Labels are fitted, never cut mid-word or turned sideways.
+      const cut = c.texts.filter((t) => /\.\.\.$/.test(t.text)).map((t) => t.text);
+      expect.soft(cut, 'labels cut with "..."').toEqual([]);
+      // A vertical axis title may run up the axis; data labels may not.
+      const turned = c.texts.filter((t) => !t.title && /rotate\((?!0)/.test(t.transform)).map((t) => t.text);
+      expect.soft(turned, 'labels turned sideways').toEqual([]);
+
+      // 4. No text drawn over other text, and none cut off at the chart's edge.
+      const outside = c.texts
+        .filter((t) => t.box.y < c.chartBox.top - 1 || t.box.x < c.chartBox.left - 1 || t.box.x + t.box.w > c.chartBox.right + 1)
+        .map((t) => t.text);
+      expect.soft(outside, 'text outside the chart').toEqual([]);
+      expect.soft(overlaps(c.texts), 'overlapping text').toEqual([]);
+
+      // 5. Readable: text off the marks meets 4.5:1 against the page.
+      const faint = c.texts
+        .filter((t) => !t.onMark && t.contrast !== null && t.contrast < 4.5)
+        .map((t) => `${t.text} (${t.contrast.toFixed(2)}:1)`);
+      expect.soft(faint, 'text below 4.5:1').toEqual([]);
+
+      // 6. Legends: a plain key unless a host asks for checkboxes; no copy in the code.
+      expect.soft(c.checkboxes, 'checkbox legend by default').toBe(0);
+      expect.soft(c.texts.filter((t) => /Desplázate|cursor/.test(t.text)).length, 'hard-coded copy').toBe(0);
+
+      // 7. Fits the screen.
+      expect.soft(c.pageWidth, 'chart wider than the screen').toBeLessThanOrEqual(c.viewport);
+
+      // 8. Per type.
+      for (const cell of c.heatCells) {
+        expect.soft(cell.rx, 'heatmap cell corners').toBe(0);
+        expect.soft(cell.stroke, 'heatmap cell stroke').toBe(0);
+      }
+      if (name === 'timeline') expect.soft(c.timelineDots, 'markers on every point').toBe(0);
+      expect.soft(c.inlineOpacityDots, 'inline opacity a host cannot override').toBe(0);
+    });
+  }
+}
+
+// Year ticks in a time zone whose 1920 offset has seconds (Chile, −4:42:45).
+// d3 4.13's own d3-time 1.0.8 rounds minutes in UTC and labels the tick ":00".
+// Fixed by d3-time 1.1 and by the d3 7 upgrade (dboxjs/core#74); expected to
+// fail until then, and to tell us when it starts passing.
+test.describe('time zones', () => {
+  test.use({ timezoneId: 'America/Santiago' });
+  test.fail('timeline year ticks read as years in America/Santiago', async ({ page }) => {
+    await openCase(page, 'timeline');
+    const labels = await page.$$eval('.x.axis .tick text', (ts) => ts.map((t) => t.textContent));
+    expect(labels.filter((l) => !/^\d{4}$/.test(l))).toEqual([]);
+  });
+});
