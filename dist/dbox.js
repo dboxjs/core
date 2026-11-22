@@ -108,6 +108,22 @@
 
       if (config.domains && Array.isArray(config.domains)) {
         domains = config.domains;
+      } else if (
+        Array.isArray(config.include) &&
+        (config.type === 'linear' || !config.type) &&
+        domains.length === 2
+      ) {
+        // Values the axis must reach besides the data: a host's annotations,
+        // say, so a note stays where its author put it.
+        var extra = config.include.map(Number).filter(function (v) {
+          return isFinite(v);
+        });
+        if (extra.length) {
+          domains = [
+            d3.min([domains[0]].concat(extra)),
+            d3.max([domains[1]].concat(extra)),
+          ];
+        }
       }
 
       if (config.type) {
@@ -173,22 +189,24 @@
           .nice();
       }
 
-      // A bar is at most `maxBandwidth` thick: the band keeps its step (so the
-      // category sits where it did) and the rest of the step becomes padding.
-      // Not for a groupBy parent band, whose width the grouped bars share.
+      // A bar fills `bandFill` of its slot and is at most `maxBandwidth` thick:
+      // the band keeps its step (so the category sits where it did) and the
+      // rest becomes padding. Not for a groupBy parent band, whose width the
+      // grouped bars share.
       if (
-        config.maxBandwidth &&
+        (config.maxBandwidth || config.bandFill) &&
         config.groupBy !== 'parent' &&
         (config.type === 'band' || config.type === 'ordinal') &&
         scale.bandwidth &&
-        scale.bandwidth() > config.maxBandwidth
+        scale.domain().length
       ) {
         var n = scale.domain().length;
         var span = Math.abs(config.range[1] - config.range[0]);
-        var p = Math.max(
-          0.1,
-          Math.min(0.95, 1 - (config.maxBandwidth * n) / span)
-        );
+        var p = config.bandFill ? 1 - config.bandFill : scale.paddingInner();
+        if (config.maxBandwidth && (span / n) * (1 - p) > config.maxBandwidth) {
+          p = 1 - (config.maxBandwidth * n) / span;
+        }
+        p = Math.max(0.1, Math.min(0.95, p));
         scale.paddingInner(p).paddingOuter(p / 2);
       }
 
@@ -2752,7 +2770,10 @@
       vm._data = [];
       vm._scales = {};
       if (vm._config.maxThickness === undefined) {
-        vm._config.maxThickness = 24;
+        vm._config.maxThickness = 56;
+      }
+      if (vm._config.barFill === undefined) {
+        vm._config.barFill = 2 / 3;
       }
       vm._tip = vm.utils.d3
         .tip()
@@ -2857,12 +2878,23 @@
 
     /**
      * The thickest a bar may be, in px; the rest of its slot is space.
-     * Default 24. Pass 0 to let bars fill their slot as before.
+     * Default 56. Pass 0 for no limit.
      * @param {number} px
      */
     Bars.maxThickness = function (px) {
       var vm = this;
       vm._config.maxThickness = px;
+      return vm;
+    };
+
+    /**
+     * The share of its slot a bar fills, 0 to 1. Default 2/3; 0.9 is the old
+     * look, bars nearly touching.
+     * @param {number} ratio
+     */
+    Bars.barFill = function (ratio) {
+      var vm = this;
+      vm._config.barFill = ratio;
       return vm;
     };
 
@@ -2947,6 +2979,7 @@
       // Every band scale caps its bar thickness (see Bars.maxThickness).
       var scale = function scale(data, cfg) {
         cfg.maxBandwidth = vm._config.maxThickness;
+        cfg.bandFill = vm._config.barFill;
         return vm.utils.generateScale(data, cfg);
       };
       // vm._scales = scales;
@@ -9007,6 +9040,7 @@
           type: vm._config.xAxis.scale,
           range: [0, vm.chart.width],
           minZero: vm._config.xAxis.minZero ? vm._config.xAxis.minZero : false,
+          include: vm._config.xAxis.include,
         };
         vm._scales.x = vm.utils.generateScale(vm._data, config);
 
@@ -9015,6 +9049,7 @@
           type: vm._config.yAxis.scale,
           range: [vm.chart.height, 0],
           minZero: vm._config.yAxis.minZero ? vm._config.yAxis.minZero : false,
+          include: vm._config.yAxis.include,
         };
         vm._scales.y = vm.utils.generateScale(vm._data, config);
       }
@@ -10556,6 +10591,19 @@
         }),
       ];
 
+      // Values the axis must reach besides the data (see generateScale).
+      var include = (vm._config.yAxis.include || [])
+        .map(Number)
+        .filter(function (v) {
+          return isFinite(v);
+        });
+      if (include.length) {
+        vm._yMinMax = [
+          d3.min([vm._yMinMax[0]].concat(include)),
+          d3.max([vm._yMinMax[1]].concat(include)),
+        ];
+      }
+
       config = {
         column: vm._config.x,
         type: vm._config.xAxis.scale,
@@ -10660,7 +10708,10 @@
       }
       var g = vm.chart.svg().append('g').attr('class', 'dbox-end-labels');
       ends.forEach(function (e) {
+        // Its own class: these name the lines, and hosts that hide value
+        // labels (.dbox-label) must not hide them too.
         label(g)
+          .attr('class', 'dbox-end-label')
           .attr('x', e.x + 8)
           .attr('y', e.y)
           .attr('dy', '0.35em')
