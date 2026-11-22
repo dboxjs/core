@@ -3807,6 +3807,32 @@
                 });
             });
         });
+
+      // The values in the page's secondary text colour. When the widest is
+      // wider than one bar's slot they would run into each other, so none is
+      // drawn (the axis and tooltip carry them), as with plain columns.
+      var labels = vm.chart
+        .svg()
+        .selectAll('.grouped .dbox-label')
+        .attr('font-size', 12)
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
+        .style('font-variant-numeric', 'tabular-nums');
+      var widest =
+        d3.max(
+          labels.nodes().map(function (n) {
+            return n.getComputedTextLength();
+          })
+        ) || 0;
+      var slot = vm._scales.groupBy.step
+        ? vm._scales.groupBy.step()
+        : vm._scales.groupBy.bandwidth();
+      var tooTight = vm._config.x
+        ? widest + 2 > slot
+        : vm._scales.groupBy.bandwidth() < 13;
+      if (tooTight) labels.style('display', 'none');
     };
 
     Bars._drawGroupByXAxis = function () {

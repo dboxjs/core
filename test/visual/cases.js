@@ -128,6 +128,71 @@
       c.draw();
     },
 
+    // Five series side by side per region.
+    grouped: function () {
+      var c = dbox
+        .chart(
+          base({
+            xAxis: { enabled: true, scale: 'band', text: 'Region' },
+            yAxis: { enabled: true, scale: 'linear', minZero: true, text: 'People (millions)' },
+            legendEnabled: true,
+            legendTitle: 'Colour or race'
+          })
+        )
+        .bindTo('#chart')
+        .data({ raw: wideByArea() })
+        .legend(key(RACES));
+      c.layer(dbox.bars).groupBy(RACES).x('area').fill('area').colors(CAT.slice(0, 5));
+      c.draw();
+    },
+
+    // Population by colour or race, then region: areas are people.
+    treemap: function () {
+      var c = dbox
+        .chart(
+          base({
+            xAxis: { enabled: false },
+            yAxis: { enabled: false },
+            legendEnabled: false
+          })
+        )
+        .bindTo('#chart')
+        .data({ raw: F.r06.map(function (d) { return { race: d.race, area: d.area, people: d.people }; }) });
+      c.layer(dbox.treemap).nestBy(['race', 'area']).size('people').colors(CAT.slice(0, 5));
+      c.draw();
+    },
+
+    // Life expectancy by region: the spread within each.
+    distro: function () {
+      var c = dbox
+        .chart(
+          base({
+            xAxis: { enabled: true, scale: 'band', text: 'Region' },
+            yAxis: { enabled: true, scale: 'linear', minZero: false, text: 'Life expectancy (years)' },
+            legendEnabled: false
+          })
+        )
+        .bindTo('#chart')
+        .data({ raw: F.r09 });
+      c.layer(dbox.distro).x('region').y('life').fill('region').colors(CAT);
+      c.draw();
+    },
+
+    // Each region's mix by colour or race, in percent.
+    radar: function () {
+      var totals = {};
+      F.r06.forEach(function (d) { totals[d.area] = (totals[d.area] || 0) + d.people; });
+      var rows = F.r06.map(function (d) {
+        return { area: d.area, race: d.race, pct: Math.round((100 * d.people) / totals[d.area]) };
+      });
+      var c = dbox
+        .chart(base({ xAxis: { enabled: false }, yAxis: { enabled: false }, legendEnabled: false }))
+        .bindTo('#chart')
+        .data({ raw: rows });
+      c.layer(dbox.radar).polygonsFrom('area').axesFrom('race').valuesFrom('pct').colors(CAT.slice(0, 5));
+      c.draw();
+    },
+
     // Two lines over a century.
     timeline: function () {
       var c = dbox

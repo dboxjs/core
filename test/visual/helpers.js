@@ -4,7 +4,16 @@ const BLANK_TILE = Buffer.from(
   'base64'
 );
 
-const CASES = ['columns', 'bars', 'stacked', 'timeline', 'heatmap', 'scatter', 'spineplot', 'map'];
+// The chart types Vpress can draw (contract checks and screenshots)...
+const CASES = ['columns', 'bars', 'stacked', 'grouped', 'timeline', 'heatmap', 'scatter', 'spineplot', 'map'];
+// dbox's other types, radar and distro, are not here: with their documented
+// calls neither draws in dbox 0.1.9 or in this build (distro throws in
+// d3.axis, radar draws nothing). Vpress uses neither. cases.js keeps a first
+// attempt at each for whoever takes them on.
+// Treemap is shown before/after only: it draws no labels at all (so the text
+// checks would pass on nothing) and is not restyled yet; Vpress's list of
+// accepted chart types leaves it out.
+const EXTRA = ['treemap'];
 
 /**
  * Open the gallery on one case and wait until it has drawn.
@@ -29,4 +38,4 @@ async function openCase(page, name, { dark = false, before = false, checkbox = f
   return errors.concat(pageErrors);
 }
 
-module.exports = { CASES, openCase };
+module.exports = { CASES, EXTRA, openCase };
