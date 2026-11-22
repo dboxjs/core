@@ -11093,21 +11093,63 @@
       };
 
       if (mode === 'all') {
+        // Every value the author asked for, but never one on top of another:
+        // each line's last, highest and lowest points are placed first, then
+        // the rest in order, and a label that would touch one already placed
+        // is left out (the tooltip still has it).
+        var placed = [];
+        var candidates = [];
         vm.chart
           .svg()
           .selectAll('.dots')
           .each(function (dat) {
             var el = d3.select(this);
-            dat.values.forEach(function (c) {
-              var x = vm._scales.x(c.x);
-              var end = x + 8 >= chartW;
-              label(el)
-                .attr('text-anchor', end ? 'end' : 'start')
-                .attr('x', end ? x - 8 : x + 8)
-                .attr('y', vm._scales.y(c.y) - 6)
-                .text(c.y || c.y === 0 ? fmt(c.y) : '');
+            var vals = dat.values.filter(function (c) {
+              return c.y || c.y === 0;
+            });
+            if (!vals.length) return;
+            var hi = d3.max(vals, function (c) {
+              return +c.y;
+            });
+            var lo = d3.min(vals, function (c) {
+              return +c.y;
+            });
+            vals.forEach(function (c, i) {
+              var rank =
+                i === vals.length - 1 ? 0 : +c.y === hi || +c.y === lo ? 1 : 2;
+              candidates.push({ el: el, c: c, rank: rank, order: i });
             });
           });
+        candidates.sort(function (a, b) {
+          return a.rank - b.rank || a.order - b.order;
+        });
+        candidates.forEach(function (k) {
+          var x = vm._scales.x(k.c.x);
+          var end = x + 8 >= chartW;
+          var t = label(k.el)
+            .attr('text-anchor', end ? 'end' : 'start')
+            .attr('x', end ? x - 8 : x + 8)
+            .attr('y', vm._scales.y(k.c.y) - 6)
+            // A halo in the page's surface colour where a value crosses a line.
+            .style('stroke', 'var(--dbox-surface, Canvas)')
+            .style('stroke-width', 3)
+            .style('paint-order', 'stroke')
+            .text(fmt(k.c.y));
+          var b = t.node().getBBox();
+          var hit = placed.some(function (p) {
+            return (
+              b.x < p.x + p.width + 2 &&
+              b.x + b.width + 2 > p.x &&
+              b.y < p.y + p.height &&
+              b.y + b.height > p.y
+            );
+          });
+          if (hit) {
+            t.remove();
+          } else {
+            placed.push(b);
+          }
+        });
         return;
       }
 

@@ -210,7 +210,7 @@
         .series(G.emptySeries ? ['Senate', 'House', 'Filtered out'] : ['Senate', 'House'])
         .x('date')
         .colors(d3.scaleOrdinal().domain(['Senate', 'House']).range([BLUE, '#eb6834']));
-      if (tl.labels) tl.labels('last');
+      if (tl.labels) tl.labels(G.labels ? 'all' : 'last');
       c.draw();
     },
 

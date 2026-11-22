@@ -151,7 +151,10 @@ function overlaps(texts) {
 }
 
 // Every case as dbox draws it by default, plus heatmap with value labels on.
-const RUNS = CASES.map((name) => ({ name, labels: false })).concat([{ name: 'heatmap', labels: true }]);
+const RUNS = CASES.map((name) => ({ name, labels: false })).concat([
+  { name: 'heatmap', labels: true },
+  { name: 'timeline', labels: true }
+]);
 
 for (const { name, labels } of RUNS) {
   for (const dark of [false, true]) {
