@@ -24,7 +24,9 @@
 <script src="/node_modules/d3-tip/dist/index.js"></script>
 <script src="/node_modules/leaflet/dist/leaflet-src.js"></script>
 <script>
-  // The UMD bundle require()s d3-tip and leaflet at load time.
+  // dbox 0.1.9 (the ?before build) require()s d3-tip and leaflet at load
+  // time, even on a page with no module loader. 0.2.1 takes them from the
+  // page (packaging.spec.js checks it, on a page without this stand-in).
   window.require = function (name) {
     if (name === 'd3-tip') return d3.tip;
     if (name === 'leaflet') return window.L;

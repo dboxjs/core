@@ -17,6 +17,7 @@ export default {
     globals: {
       lodash: '_',
       d3: 'd3',
+      'd3-tip': 'd3.tip',
       cartodb: 'cartodb',
       textures: 'textures',
       topojson: 'topojson',

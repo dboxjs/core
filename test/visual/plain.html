@@ -1,0 +1,22 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>dbox from plain script tags</title>
+<!--
+  A host page with nothing but script tags, the way the docs tell a reader to
+  load dbox: the globals first, then dbox. No module loader and no
+  window.require stand-in, unlike gallery.html.
+-->
+<script>
+  // Recorded in the page, so nothing thrown while loading is missed.
+  window.__errors = [];
+  window.addEventListener('error', function (e) {
+    window.__errors.push(String(e.message));
+  });
+</script>
+<script src="/node_modules/d3/build/d3.js"></script>
+<script src="/node_modules/lodash/lodash.js"></script>
+<script src="/node_modules/topojson/dist/topojson.js"></script>
+<script src="/node_modules/d3-tip/dist/index.js"></script>
+<script src="/node_modules/leaflet/dist/leaflet-src.js"></script>
+<script src="/dist/dbox.js"></script>
+<div id="chart" style="width: 600px"></div>

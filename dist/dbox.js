@@ -1,13 +1,31 @@
 (function (global, factory) {
   typeof exports === 'object' && typeof module !== 'undefined'
-    ? factory(exports, require('d3'), require('lodash'), require('topojson'))
+    ? factory(
+        exports,
+        require('d3'),
+        require('d3-tip'),
+        require('lodash'),
+        require('leaflet'),
+        require('topojson')
+      )
     : typeof define === 'function' && define.amd
-    ? define(['exports', 'd3', 'lodash', 'topojson'], factory)
-    : factory((global.dbox = {}), global.d3, global._, global.topojson);
-})(this, function (exports, d3, _$1, topojson$1) {
+    ? define(
+        ['exports', 'd3', 'd3-tip', 'lodash', 'leaflet', 'topojson'],
+        factory
+      )
+    : factory(
+        (global.dbox = {}),
+        global.d3,
+        global.d3.tip,
+        global._,
+        global.L,
+        global.topojson
+      );
+})(this, function (exports, d3, d3Tip, _$1, L, topojson$1) {
   'use strict';
 
-  var d3Tip = require('d3-tip');
+  d3Tip = d3Tip && d3Tip.hasOwnProperty('default') ? d3Tip['default'] : d3Tip;
+  L = L && L.hasOwnProperty('default') ? L['default'] : L;
 
   function Helper() {
     var vm = this; // Hard binded to chart
@@ -1227,6 +1245,14 @@
       } else {
         layer = _layer(config, vm.helper);
         vm.layers.push(layer);
+        // .end() closes a layer's chain and goes back to the chart, so one
+        // chain can run to .draw(): chart.layer(dbox.bars).x('k').end().draw().
+        // The README has always taught it; the 0.2 layers didn't have it.
+        if (typeof layer.end !== 'function') {
+          layer.end = function () {
+            return vm;
+          };
+        }
         return layer;
       }
     };
@@ -7435,7 +7461,6 @@
     return Heatmap;
   }
 
-  var L = require('leaflet');
   /**
    * Leaflet Chart
    * Creates a map using Leaflet.js
