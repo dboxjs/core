@@ -344,6 +344,13 @@
     window.__errors.push('unknown case ' + G.chart);
     return;
   }
+  // Draw again in the same container (a host redrawing after a change).
+  window.__redraw = function () {
+    window.__drawn = false;
+    el.innerHTML = '';
+    fn();
+    setTimeout(done, 1500);
+  };
   try {
     fn();
   } catch (e) {

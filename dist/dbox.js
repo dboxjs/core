@@ -353,24 +353,40 @@
     /**
      * The page's surface colour, for halos, rings and hairlines between marks.
      * A host may set --dbox-surface; when it hasn't, dbox reads the first
-     * opaque background behind the chart and sets the variable on the chart's
-     * container, so a dark page with no tokens doesn't get white rings.
-     * @param {Element} node the chart's container
+     * opaque background behind the chart and sets the variable on `target`
+     * (dbox's own SVG, or the map container). It is worked out again on every
+     * draw: a value dbox set earlier is cleared first, so a page that switches
+     * theme, or a host that adds the token later, is picked up.
+     * @param {Element} container where the chart sits
+     * @param {Element} [target] where to set the variable (default: container)
      */
-    Helper.utils.ensureSurface = function (node) {
-      if (!node || !node.style || typeof getComputedStyle !== 'function')
+    Helper.utils.ensureSurface = function (container, target) {
+      target = target || container;
+      if (
+        !container ||
+        !target ||
+        !target.style ||
+        typeof getComputedStyle !== 'function'
+      )
         return;
-      if (getComputedStyle(node).getPropertyValue('--dbox-surface').trim())
+      if (target.getAttribute('data-dbox-surface') === 'auto') {
+        target.style.removeProperty('--dbox-surface');
+        target.removeAttribute('data-dbox-surface');
+      }
+      if (getComputedStyle(target).getPropertyValue('--dbox-surface').trim())
         return;
       var bg = null;
-      for (var n = node; n && n.nodeType === 1; n = n.parentElement) {
+      for (var n = container; n && n.nodeType === 1; n = n.parentElement) {
+        // Leaflet's stylesheet paints its container #ddd: that isn't the page.
+        if (n.classList && n.classList.contains('leaflet-container')) continue;
         var c = d3.color(getComputedStyle(n).backgroundColor);
         if (c && c.opacity > 0.99) {
           bg = c.toString();
           break;
         }
       }
-      node.style.setProperty('--dbox-surface', bg || 'Canvas');
+      target.style.setProperty('--dbox-surface', bg || 'Canvas');
+      target.setAttribute('data-dbox-surface', 'auto');
     };
 
     Helper.utils.fitWords = function (node, width) {
@@ -879,6 +895,36 @@
    */
 
   /**
+   * The rendered height of a line of text in the page's font, measured off
+   * screen (16 when there is no document, e.g. on a server).
+   * @param {string} text
+   * @param {number|string} fontSize
+   * @returns {number}
+   */
+  function measureTextHeight(text, fontSize) {
+    if (typeof document === 'undefined' || !document.body) return 16;
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute(
+      'style',
+      'position:absolute;visibility:hidden;width:0;height:0;overflow:hidden'
+    );
+    var t = document.createElementNS(ns, 'text');
+    t.setAttribute('font-size', fontSize);
+    t.textContent = text;
+    svg.appendChild(t);
+    document.body.appendChild(svg);
+    var h = 16;
+    try {
+      h = t.getBBox().height || 16;
+    } catch (e) {
+      h = 16;
+    }
+    document.body.removeChild(svg);
+    return h;
+  }
+
+  /**
    * dbox's default tooltip: a light card in the page's font that follows the
    * theme (Canvas/CanvasText, or the --dbox-tooltip-* tokens). Injected once,
    * inside :where() so any host rule for .d3-tip wins without !important.
@@ -1005,12 +1051,22 @@
       if (
         vm._config.yAxis &&
         vm._config.yAxis.enabled !== false &&
-        vm._config.yAxis.text &&
-        vm._config.size.margin.top < 26
+        vm._config.yAxis.text
       ) {
-        vm._config.size = Object.assign({}, vm._config.size, {
-          margin: Object.assign({}, vm._config.size.margin, { top: 26 }),
-        });
+        // The room the title needs: its measured height in the page's font,
+        // plus the gap above the top tick label.
+        var needed =
+          Math.ceil(
+            measureTextHeight(
+              vm._config.yAxis.text,
+              mergeStyle(vm._config.addStyle).yAxis.title.fontSize
+            )
+          ) + 10;
+        if (vm._config.size.margin.top < needed) {
+          vm._config.size = Object.assign({}, vm._config.size, {
+            margin: Object.assign({}, vm._config.size.margin, { top: needed }),
+          });
+        }
       }
       vm._margin = vm._config.size.margin;
       vm._addStyle = mergeStyle(vm._config.addStyle);
@@ -1476,8 +1532,8 @@
       d3.select(vm._config.bindTo).select('svg').remove();
       d3.select(vm._config.bindTo).html('');
 
-      // Halos, rings and hairlines are drawn in the page's surface colour.
-      vm.helper.utils.ensureSurface(d3.select(vm._config.bindTo).node());
+      // A key placed by an earlier draw is not this draw's.
+      vm._plainLegendBox = null;
 
       // Add the css template class
       if (vm._config.template) {
@@ -1555,6 +1611,13 @@
         .attr('width', width)
         .attr('height', height)
         .attr('viewBox', '0 0 ' + width + ' ' + height);
+
+      // Halos, rings and hairlines are drawn in the page's surface colour,
+      // read on every draw and set on this SVG (see helper.ensureSurface).
+      vm.helper.utils.ensureSurface(
+        d3.select(vm._config.bindTo).node(),
+        vm._fullSvg.node()
+      );
 
       vm._svg = vm._fullSvg
         .append('g')
@@ -4069,8 +4132,11 @@
             var box = this.getBBox();
             var value = d.data[series.key];
             if (!value || box.height < 18 || box.width < 24) return;
+            // The label carries its segment's data ([y0, y1] and the row), so a
+            // host can reformat it without matching labels to segments.
             var label = group
               .append('text')
+              .datum(d)
               .attr('class', 'dbox-label dbox-on-mark')
               .attr('text-anchor', 'middle')
               .attr('x', box.x + box.width / 2)
@@ -7048,7 +7114,23 @@
      */
     Heatmap.drawLabels = function () {
       var vm = this;
-      var format = vm.utils.format();
+      // One number of decimals for every cell, from the spread of the values
+      // ("-0.30", "0.01", "1.20", not "-0.3", "0.006", "1.2").
+      var values = vm._data
+        .map(function (d) {
+          return +d.value;
+        })
+        .filter(function (v) {
+          return isFinite(v);
+        });
+      var ext = d3.extent(values);
+      var step =
+        values.length > 1 && ext[1] > ext[0] ? (ext[1] - ext[0]) / 50 : 1;
+      var decimals = Math.max(0, Math.min(3, d3.precisionFixed(step)));
+      var format =
+        typeof vm._config.format === 'function'
+          ? vm._config.format
+          : d3.format(',.' + decimals + 'f');
       vm.chart
         .svg()
         .selectAll('.grid-cell')
@@ -7075,8 +7157,29 @@
             .style('font-variant-numeric', 'tabular-nums')
             .style('pointer-events', 'none')
             .text(format(d.value));
-          if (label.node().getComputedTextLength() > box.width - 4)
+          if (label.node().getComputedTextLength() > box.width - 4) {
             label.remove();
+            return;
+          }
+          // A coefficient, when the data has one, on a second line.
+          if (
+            d.coefficient !== undefined &&
+            d.coefficient !== null &&
+            box.height >= 28
+          ) {
+            label.attr('y', box.y + box.height / 2 - 6);
+            d3.select(this.parentNode)
+              .append('text')
+              .attr('class', 'dbox-label-coefficient dbox-on-mark')
+              .attr('text-anchor', 'middle')
+              .attr('x', box.x + box.width / 2)
+              .attr('y', box.y + box.height / 2 + 7)
+              .attr('dy', '0.35em')
+              .attr('font-size', 10)
+              .style('fill', vm.utils.inkOn(fill))
+              .style('pointer-events', 'none')
+              .text('(' + parseFloat(d.coefficient).toFixed(1) + ')');
+          }
         });
     };
 
@@ -7667,7 +7770,7 @@
 
       // Leaflet's stylesheet gives the map Helvetica; take the page's font.
       vm._map.getContainer().style.fontFamily = 'inherit';
-      vm.utils.ensureSurface(vm._map.getContainer());
+      vm.utils.ensureSurface(vm._map.getContainer(), vm._map.getContainer());
 
       // Basemap: map.tiles is a tile URL template, or false for none. The
       // default is the same OpenStreetMap France style as before, over https
@@ -10232,9 +10335,10 @@
           var r = item.node.getBoundingClientRect();
           if (collides(r)) {
             // One row lower, below the other names, before giving up on it.
+            // SVG units, so it holds when the SVG is scaled.
             d3.select(item.node).attr(
               'transform',
-              'translate(0,' + Math.ceil(r.height + 2) + ')'
+              'translate(0,' + Math.ceil(item.node.getBBox().height + 2) + ')'
             );
             r = item.node.getBoundingClientRect();
             if (collides(r)) {

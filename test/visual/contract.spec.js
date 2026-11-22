@@ -255,6 +255,27 @@ for (const dark of [false, true]) {
   });
 }
 
+// A page that switches to dark and redraws into the same container: the
+// surface colour dbox read on the first draw must not stick.
+test('a redraw after the page turns dark follows the page', async ({ page }) => {
+  await openCase(page, 'stacked');
+  await page.evaluate(() => {
+    document.body.classList.add('dark');
+    window.__redraw();
+  });
+  await page.waitForFunction(() => window.__drawn === true);
+  await page.waitForTimeout(700);
+  const off = await page.evaluate(() => {
+    const bg = getComputedStyle(document.body).backgroundColor;
+    return [...document.querySelectorAll('#chart [style*="var(--dbox-surface"]')]
+      .map((el) => getComputedStyle(el).stroke)
+      .filter((c) => c !== 'none' && c !== bg)
+      .slice(0, 2)
+      .concat(bg);
+  });
+  expect(off.slice(0, -1), 'surface marks after the switch (page is ' + off[off.length - 1] + ')').toEqual([]);
+});
+
 // A series with no values (a host filtered it out) must not stop the chart.
 test('timeline: a series with no values draws the others', async ({ page }) => {
   const errors = await openCase(page, 'timeline', { emptySeries: true });
