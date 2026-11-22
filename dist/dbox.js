@@ -17,7 +17,11 @@
         config: vm._config,
         width: vm._width,
         height: vm._height,
-        style: vm._addStyle,
+        // A getter: addStyle() replaces vm._addStyle after the helper is made,
+        // and the layers must see the style the host actually set.
+        get style() {
+          return vm._addStyle;
+        },
         fullSvg: function fullSvg() {
           return vm._fullSvg;
         },
@@ -104,6 +108,22 @@
 
       if (config.domains && Array.isArray(config.domains)) {
         domains = config.domains;
+      } else if (
+        Array.isArray(config.include) &&
+        (config.type === 'linear' || !config.type) &&
+        domains.length === 2
+      ) {
+        // Values the axis must reach besides the data: a host's annotations,
+        // say, so a note stays where its author put it.
+        var extra = config.include.map(Number).filter(function (v) {
+          return isFinite(v);
+        });
+        if (extra.length) {
+          domains = [
+            d3.min([domains[0]].concat(extra)),
+            d3.max([domains[1]].concat(extra)),
+          ];
+        }
       }
 
       if (config.type) {
@@ -167,6 +187,27 @@
           .rangeRound(config.range)
           .domain(domains)
           .nice();
+      }
+
+      // A bar fills `bandFill` of its slot and is at most `maxBandwidth` thick:
+      // the band keeps its step (so the category sits where it did) and the
+      // rest becomes padding. Not for a groupBy parent band, whose width the
+      // grouped bars share.
+      if (
+        (config.maxBandwidth || config.bandFill) &&
+        config.groupBy !== 'parent' &&
+        (config.type === 'band' || config.type === 'ordinal') &&
+        scale.bandwidth &&
+        scale.domain().length
+      ) {
+        var n = scale.domain().length;
+        var span = Math.abs(config.range[1] - config.range[0]);
+        var p = config.bandFill ? 1 - config.bandFill : scale.paddingInner();
+        if (config.maxBandwidth && (span / n) * (1 - p) > config.maxBandwidth) {
+          p = 1 - (config.maxBandwidth * n) / span;
+        }
+        p = Math.max(0.1, Math.min(0.95, p));
+        scale.paddingInner(p).paddingOuter(p / 2);
       }
 
       return scale;
@@ -284,7 +325,87 @@
       };
     };
 
-    // wrap function used in x axis labels
+    /**
+     * Shorten a text node to fit `width` by dropping whole words from the end
+     * and adding an ellipsis. A single word that is still too wide is kept
+     * whole: a word is never cut. Returns true when the text was shortened.
+     */
+    /**
+     * Ink for text drawn on a filled mark: white or near-black, whichever
+     * contrasts more with the fill (WCAG relative luminance).
+     * @param {string} fill a colour d3.color understands
+     * @returns {string}
+     */
+    Helper.utils.inkOn = function (fill) {
+      var c = d3.color(fill);
+      if (!c) return '#1a1a19';
+      c = c.rgb();
+      var lum = function lum(v) {
+        v /= 255;
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+      };
+      var l = 0.2126 * lum(c.r) + 0.7152 * lum(c.g) + 0.0722 * lum(c.b);
+      var onWhite = 1.05 / (l + 0.05);
+      var onDark = (l + 0.05) / (0.0109 + 0.05);
+      return onWhite >= onDark ? '#ffffff' : '#1a1a19';
+    };
+
+    /**
+     * The page's surface colour, for halos, rings and hairlines between marks.
+     * A host may set --dbox-surface; when it hasn't, dbox reads the first
+     * opaque background behind the chart and sets the variable on `target`
+     * (dbox's own SVG, or the map container). It is worked out again on every
+     * draw: a value dbox set earlier is cleared first, so a page that switches
+     * theme, or a host that adds the token later, is picked up.
+     * @param {Element} container where the chart sits
+     * @param {Element} [target] where to set the variable (default: container)
+     */
+    Helper.utils.ensureSurface = function (container, target) {
+      target = target || container;
+      if (
+        !container ||
+        !target ||
+        !target.style ||
+        typeof getComputedStyle !== 'function'
+      )
+        return;
+      if (target.getAttribute('data-dbox-surface') === 'auto') {
+        target.style.removeProperty('--dbox-surface');
+        target.removeAttribute('data-dbox-surface');
+      }
+      if (getComputedStyle(target).getPropertyValue('--dbox-surface').trim())
+        return;
+      var bg = null;
+      for (var n = container; n && n.nodeType === 1; n = n.parentElement) {
+        // Leaflet's stylesheet paints its container #ddd: that isn't the page.
+        if (n.classList && n.classList.contains('leaflet-container')) continue;
+        var c = d3.color(getComputedStyle(n).backgroundColor);
+        if (c && c.opacity > 0.99) {
+          bg = c.toString();
+          break;
+        }
+      }
+      target.style.setProperty('--dbox-surface', bg || 'Canvas');
+      target.setAttribute('data-dbox-surface', 'auto');
+    };
+
+    Helper.utils.fitWords = function (node, width) {
+      var full = node.textContent;
+      if (node.getComputedTextLength() <= width) return false;
+      var words = full.split(/\s+/);
+      while (words.length > 1) {
+        words.pop();
+        node.textContent = words.join(' ') + '\u2026';
+        if (node.getComputedTextLength() <= width) break;
+      }
+      if (words.length === 1)
+        node.textContent = words[0] + (full.indexOf(' ') > -1 ? '\u2026' : '');
+      d3.select(node).attr('title', full);
+      return true;
+    };
+
+    // wrap function used in x axis labels: breaks on spaces into lines no
+    // wider than `width`; a last line that still doesn't fit drops whole words.
     Helper.utils.wrap = function (text, width, tooltip) {
       text.each(function () {
         var text = d3.select(this),
@@ -295,60 +416,38 @@
           lineHeight = 1.1,
           // ems
           y = text.attr('y'),
+          // Lines start where the text does (axis ticks have no x: 0).
+          x = text.attr('x') || 0,
           dy = parseFloat(text.attr('dy')) || 0,
           tspan = text
             .text(null)
             .append('tspan')
-            .attr('x', 0)
+            .attr('x', x)
             .attr('y', y)
             .attr('dy', dy + 'em');
 
         while ((word = words.pop())) {
           line.push(word);
           tspan.text(line.join(' '));
-          if (tspan.node().getComputedTextLength() > width) {
+          if (tspan.node().getComputedTextLength() > width && line.length > 1) {
             line.pop();
             tspan.text(line.join(' '));
+            if (lineNumber >= 1) {
+              // Two lines at most: the rest of the words go into the second.
+              tspan.text(line.concat([word], words.reverse()).join(' '));
+              if (Helper.utils.fitWords(tspan.node(), width) && tooltip) {
+                text.on('mouseover', tooltip.show).on('mouseout', tooltip.hide);
+              }
+              words = [];
+              break;
+            }
             line = [word];
             tspan = text
               .append('tspan')
-              .attr('x', 0)
+              .attr('x', x)
               .attr('y', y)
               .attr('dy', ++lineNumber * lineHeight + dy + 'em')
               .text(word);
-
-            if (lineNumber > 0) {
-              if (
-                words.length > 0 &&
-                tspan.node().getComputedTextLength() > width
-              ) {
-                (function () {
-                  if (tooltip) {
-                    text
-                      .on('mouseover', tooltip.show)
-                      .on('mouseout', tooltip.hide);
-                  }
-                  var i = 1;
-                  while (tspan.node().getComputedTextLength() > width) {
-                    tspan.text(function () {
-                      return tspan.text().slice(0, -i) + '...';
-                    });
-                    ++i;
-                  }
-                })();
-              }
-              words = [];
-            } else {
-              (function () {
-                var i = 1;
-                while (tspan.node().getComputedTextLength() > width) {
-                  tspan.text(function () {
-                    return tspan.text().slice(0, -i) + '...';
-                  });
-                  ++i;
-                }
-              })();
-            }
           }
         }
       });
@@ -402,18 +501,27 @@
         lineNumber = 0,
         lineHeight = 0.7,
         //ems
-        scrollTop = 0;
+        scrollTop = 0,
+        // The height the rows may take, from the chart's own size. Without it
+        // the scroller measures the first .empty-chart on the page, which may
+        // be another element, or this one before the host has laid it out.
+        availableHeight = null;
 
       function virtualscroller(container) {
         function render(resize) {
           if (resize) {
-            /*
-             * Tested values:
-             * 240 -> 9 rows
-             * 170 -> 13 rows
-             */
-            viewportHeight = parseInt(viewport.style('height')) - 170;
-            visibleRows = Math.ceil(viewportHeight / rowHeight);
+            if (availableHeight !== null) {
+              // Rows are drawn 21 px apart (see the transforms below).
+              visibleRows = Math.max(1, Math.floor(availableHeight / 21));
+            } else {
+              /*
+               * Tested values:
+               * 240 -> 9 rows
+               * 170 -> 13 rows
+               */
+              viewportHeight = parseInt(viewport.style('height')) - 170;
+              visibleRows = Math.ceil(viewportHeight / rowHeight);
+            }
           }
           var lastPosition = position;
           if (position < data.length && position >= 0 && scrollTop < 0) {
@@ -518,18 +626,16 @@
           .append('text')
           .attr('transform', 'translate(0,' + visibleRows * 25 + ')');
 
-        scrollLegend
-          .append('tspan')
-          .attr('class', 'material-icons expand-more')
-          .text('mouse');
-
-        scrollLegend
-          .append('tspan')
-          .attr('x', 30)
-          .attr('y', -12)
-          .text('Desplázate con el');
-
-        scrollLegend.append('tspan').attr('x', 60).attr('y', -1).text('cursor');
+        // The hint is the host's text, in the page's language; none by default.
+        var hint = vm._config.legendScrollHint;
+        if (hint) {
+          scrollLegend
+            .append('tspan')
+            .attr('x', 0)
+            .attr('y', -4)
+            .style('fill', 'var(--dbox-text-muted, currentColor)')
+            .text(hint);
+        }
 
         if (totalRows < visibleRows) {
           d3.selectAll('.scroll-legend').style('display', 'none');
@@ -604,6 +710,12 @@
         return virtualscroller;
       };
 
+      virtualscroller.availableHeight = function (_) {
+        if (!arguments.length) return availableHeight;
+        availableHeight = _ === null ? null : +_;
+        return virtualscroller;
+      };
+
       virtualscroller.viewport = function (_) {
         if (!arguments.length) return viewport;
         viewport = _;
@@ -635,13 +747,207 @@
    */
 
   /**
+   * Colour tokens. Every colour dbox draws for its own chrome (text, axes, grid,
+   * the surface behind marks) is a CSS custom property with a fallback derived
+   * from the host's text colour, so a chart takes the page's colours and theme
+   * with no configuration, and a host restyles it by setting the variables:
+   *
+   *   --dbox-text, --dbox-text-secondary, --dbox-text-muted,
+   *   --dbox-axis, --dbox-grid, --dbox-surface
+   *
+   * They are applied with `style`, never as presentation attributes: an SVG
+   * attribute cannot resolve var(), and a host stylesheet can still override a
+   * class rule.
+   */
+  var TOKENS = {
+    text: 'var(--dbox-text, currentColor)',
+    textSecondary:
+      'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))',
+    textMuted:
+      'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))',
+    axis: 'var(--dbox-axis, color-mix(in srgb, currentColor 30%, transparent))',
+    grid: 'var(--dbox-grid, color-mix(in srgb, currentColor 11%, transparent))',
+    surface: 'var(--dbox-surface, Canvas)',
+  };
+
+  /**
+   * The default look: the host's typeface (SVG text inherits it), 400 for
+   * labels and values, 600 for chart titles only, a size scale where an axis
+   * title is never smaller than its tick labels, 1 px axes, and solid hairline
+   * gridlines on the value axis only.
+   * @returns {Object} a fresh style object
+   */
+  function defaultStyle() {
+    return {
+      chart: {
+        backgroundColor: {
+          color: 'transparent',
+        },
+      },
+      title: {
+        textColor: TOKENS.text,
+        fontSize: '14px',
+        fontWeight: 600,
+        textAlign: 'left',
+        hr: {
+          enabled: false,
+          borderWidth: '1px',
+          borderColor: TOKENS.grid,
+        },
+      },
+      legend: {
+        position: 'bottom',
+        figure: 'rect',
+        text: {
+          textColor: TOKENS.textSecondary,
+          fontSize: '13px',
+          fontWeight: 400,
+        },
+      },
+      tooltip: {
+        backgroundColor: 'var(--dbox-tooltip-bg, Canvas)',
+        opacity: 1,
+        text: {
+          textColor: 'var(--dbox-tooltip-text, CanvasText)',
+          fontColor: 'var(--dbox-tooltip-text, CanvasText)',
+          fontSize: '13px',
+          fontWeight: 400,
+          textAlign: 'left',
+          fontFamily: 'inherit',
+          padding: '8px 10px',
+        },
+        border: {
+          color: TOKENS.grid,
+          radius: '8px',
+          width: '1px',
+        },
+      },
+      yAxis: {
+        enabled: true,
+        axis: {
+          strokeWidth: 1,
+          strokeColor: TOKENS.axis,
+          strokeOpacity: 0,
+          paddingTick: 0,
+        },
+        ticks: {
+          strokeWidth: 1,
+          strokeColor: TOKENS.grid,
+          grid: 'straight',
+          opacity: 1,
+        },
+        labels: {
+          fontSize: 12,
+          fontWeight: 400,
+          textColor: TOKENS.textMuted,
+          textAnchor: 'end',
+        },
+        title: {
+          fontSize: 13,
+          fontWeight: 400,
+          textColor: TOKENS.textSecondary,
+          textAnchor: 'middle',
+        },
+      },
+      xAxis: {
+        enabled: true,
+        axis: {
+          strokeWidth: 1,
+          strokeColor: TOKENS.axis,
+          strokeOpacity: 1,
+          paddingTick: 4,
+        },
+        ticks: {
+          strokeWidth: 1,
+          strokeColor: TOKENS.axis,
+        },
+        labels: {
+          fontSize: 12,
+          fontWeight: 400,
+          textColor: TOKENS.textMuted,
+          textAnchor: 'middle',
+        },
+        title: {
+          fontSize: 13,
+          fontWeight: 400,
+          textColor: TOKENS.textSecondary,
+          textAnchor: 'middle',
+        },
+      },
+    };
+  }
+
+  /**
+   * A host's style merged over the defaults, so a host sets only what it wants
+   * to change. (Until now the host's object replaced the defaults whole, and
+   * any key it left out was undefined.)
+   * @param {Object} [style]
+   * @returns {Object}
+   */
+  function mergeStyle(style) {
+    return _$1.merge(defaultStyle(), style || {});
+  }
+
+  /**
    * Creates a chart type object
    * @constructor
    * @param {Object} config - Object with params to set chart size, xAxis and yAxis properties
    */
 
+  /**
+   * The rendered height of a line of text in the page's font, measured off
+   * screen (16 when there is no document, e.g. on a server).
+   * @param {string} text
+   * @param {number|string} fontSize
+   * @returns {number}
+   */
+  function measureTextHeight(text, fontSize) {
+    if (typeof document === 'undefined' || !document.body) return 16;
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute(
+      'style',
+      'position:absolute;visibility:hidden;width:0;height:0;overflow:hidden'
+    );
+    var t = document.createElementNS(ns, 'text');
+    t.setAttribute('font-size', fontSize);
+    t.textContent = text;
+    svg.appendChild(t);
+    document.body.appendChild(svg);
+    var h = 16;
+    try {
+      h = t.getBBox().height || 16;
+    } catch (e) {
+      h = 16;
+    }
+    document.body.removeChild(svg);
+    return h;
+  }
+
+  /**
+   * dbox's default tooltip: a light card in the page's font that follows the
+   * theme (Canvas/CanvasText, or the --dbox-tooltip-* tokens). Injected once,
+   * inside :where() so any host rule for .d3-tip wins without !important.
+   */
+  function injectTooltipStyle() {
+    if (
+      typeof document === 'undefined' ||
+      document.getElementById('dbox-tooltip-style')
+    )
+      return;
+    var style = document.createElement('style');
+    style.id = 'dbox-tooltip-style';
+    style.textContent =
+      ':where(.d3-tip){background:var(--dbox-tooltip-bg,Canvas);color:var(--dbox-tooltip-text,CanvasText);' +
+      'border:1px solid var(--dbox-tooltip-border,color-mix(in srgb,currentColor 15%,transparent));' +
+      'border-radius:6px;padding:8px 10px;font-family:inherit;font-size:13px;line-height:1.4;' +
+      'font-weight:400;box-shadow:0 4px 16px rgba(0,0,0,.12);pointer-events:none;z-index:1000;max-width:280px}';
+    (document.head || document.documentElement).appendChild(style);
+  }
+
   function Chart(config) {
     var Chart = {};
+    injectTooltipStyle();
     // Internet Explorer 6-11
     var isIE;
     try {
@@ -677,110 +983,6 @@
             right: 0,
             top: 0,
             bottom: 0,
-          },
-        },
-      };
-
-      var defaultStyle = {
-        chart: {
-          backgroundColor: {
-            color: 'transparent',
-            // linearGradient : { x1: 0, y1: 0, x2: 1, y2: 1 },
-            // stops: [ [0, '#FCFCFC'], [1, '#F3F2F2'] ]
-          },
-        },
-        title: {
-          textColor: '#E6B537',
-          fontSize: '30px',
-          fontWeight: 600,
-          textAlign: 'center',
-          hr: {
-            enabled: true,
-            borderWidth: '1px',
-            borderColor: '#fff',
-          },
-        },
-        legend: {
-          position: 'bottom',
-          figure: 'circle',
-          text: {
-            textColor: '#fff',
-            fontSize: '12px',
-            fontWeight: 600,
-          },
-        },
-        tooltip: {
-          backgroundColor: '#757575',
-          opacity: 0.9,
-          text: {
-            textColor: '#fff',
-            fontSize: '12px',
-            fontWeight: 600,
-            textAlign: 'center',
-            fontFamily: 'sans-serif',
-            padding: '0.8em',
-          },
-          border: {
-            color: '#5A5C5D',
-            radius: '5px',
-            width: '1px',
-          },
-        },
-        yAxis: {
-          enabled: true,
-          axis: {
-            strokeWidth: 3,
-            strokeColor: '#5F6C6C',
-            strokeOpacity: 0,
-            paddingTick: 0,
-          },
-          ticks: {
-            strokeWidth: 3,
-            strokeColor: '#929D9E',
-            grid: 'dashed',
-            gridDashed: '3, 5',
-            opacity: 0.6,
-          },
-          labels: {
-            fontSize: 12,
-            fontWeight: 600,
-            textColor: '#fff',
-            textAnchor: 'end',
-          },
-          title: {
-            fontSize: 17,
-            fontWeight: 600,
-            textColor: '#fff',
-            textAnchor: 'middle',
-            // rotation
-            // text align or position
-          },
-        },
-        xAxis: {
-          enabled: true,
-          axis: {
-            strokeWidth: 3,
-            strokeColor: '#5F6C6C',
-            strokeOpacity: 1, //???
-            paddingTick: 5,
-          },
-          ticks: {
-            strokeWidth: 1,
-            strokeColor: '#5F6C6C',
-            // ticksize
-          },
-          labels: {
-            fontSize: 12,
-            fontWeight: 400,
-            textColor: '#fff',
-            textAnchor: 'middle',
-          },
-          title: {
-            fontSize: 17,
-            fontWeight: 600,
-            textColor: '#fff',
-            textAnchor: 'middle',
-            // text align
           },
         },
       };
@@ -843,8 +1045,31 @@
       vm._data = [];
 
       // Define margin sizes and styles
+      // A y axis title goes above the axis when the left margin can't hold
+      // it, so keep room for it there (on dbox's own copy of the margins: the
+      // host's object is left as it is).
+      if (
+        vm._config.yAxis &&
+        vm._config.yAxis.enabled !== false &&
+        vm._config.yAxis.text
+      ) {
+        // The room the title needs: its measured height in the page's font,
+        // plus the gap above the top tick label.
+        var needed =
+          Math.ceil(
+            measureTextHeight(
+              vm._config.yAxis.text,
+              mergeStyle(vm._config.addStyle).yAxis.title.fontSize
+            )
+          ) + 10;
+        if (vm._config.size.margin.top < needed) {
+          vm._config.size = Object.assign({}, vm._config.size, {
+            margin: Object.assign({}, vm._config.size.margin, { top: needed }),
+          });
+        }
+      }
       vm._margin = vm._config.size.margin;
-      vm._addStyle = vm._config.addStyle ? vm._config.addStyle : defaultStyle;
+      vm._addStyle = mergeStyle(vm._config.addStyle);
 
       // Define width and height
       vm._width = vm._config.size.width - vm._margin.left - vm._margin.right;
@@ -922,9 +1147,7 @@
      */
     Chart.addStyle = function (stylesObj) {
       var vm = this;
-      if (stylesObj) {
-        vm._addStyle = stylesObj;
-      }
+      vm._addStyle = mergeStyle(stylesObj);
       return vm;
     };
 
@@ -978,6 +1201,17 @@
       return vm;
     };
 
+    /**
+     * Text shown under a legend that scrolls, in the page's language. None by
+     * default (it used to be a hard-coded Spanish "Desplázate con el cursor").
+     * @param {string} text
+     */
+    Chart.legendScrollHint = function (text) {
+      var vm = this;
+      vm._config.legendScrollHint = text;
+      return vm;
+    };
+
     Chart.legendTitle = function (legendTitle) {
       var vm = this;
       vm._config.legendTitle = legendTitle;
@@ -1025,6 +1259,8 @@
         /** @todo ONE MAIN AXES THEN ADD THE POSSIBILITY FOR THE LAYER TO OVERRIDE */
         vm._axes = vm.axes();
         vm.drawAxes();
+        if (vm._plainLegendBox)
+          legendBelowWhenNarrow.call(vm, vm._plainLegendBox);
 
         // Draw layers after axes
         vm.drawLayers();
@@ -1034,12 +1270,6 @@
           vm.dispatch.on('load.chart', vm._config.events.load(vm));
         }
       });
-      return vm;
-    };
-
-    Chart.addStyle = function (theme) {
-      var vm = this;
-      vm._addStyle = theme;
       return vm;
     };
 
@@ -1302,6 +1532,9 @@
       d3.select(vm._config.bindTo).select('svg').remove();
       d3.select(vm._config.bindTo).html('');
 
+      // A key placed by an earlier draw is not this draw's.
+      vm._plainLegendBox = null;
+
       // Add the css template class
       if (vm._config.template) {
         d3.select(vm._config.bindTo).classed(vm._config.template, true);
@@ -1379,6 +1612,13 @@
         .attr('height', height)
         .attr('viewBox', '0 0 ' + width + ' ' + height);
 
+      // Halos, rings and hairlines are drawn in the page's surface colour,
+      // read on every draw and set on this SVG (see helper.ensureSurface).
+      vm.helper.utils.ensureSurface(
+        d3.select(vm._config.bindTo).node(),
+        vm._fullSvg.node()
+      );
+
       vm._svg = vm._fullSvg
         .append('g')
         .attr(
@@ -1433,6 +1673,15 @@
         virtualScroller,
         legendX = vm._config.size.width - vm._config.size.margin.right + 10,
         marginTop = vm._config.size.margin.top + 10;
+      // A single series needs no key: the title names it (#75). A host that
+      // asks for checkboxes (to filter) still gets them.
+      if (
+        vm._config.legendType !== 'checkbox' &&
+        Array.isArray(vm._config.legend) &&
+        vm._config.legend.length < 2
+      ) {
+        return;
+      }
       // Set color domain
       if (!vm._scales.color && vm._config.colors) {
         vm._scales.color = d3.scaleOrdinal(vm._config.colors);
@@ -1445,9 +1694,13 @@
         );
       }
       // Create information tips for each legend
-      var legendTip = vm.helper.utils.d3.tip().html(function (d) {
-        return '<div class="title-tip">' + (d.name || d) + '</div>';
-      });
+      // d3-tip adds no class: without one these drew as bare text.
+      var legendTip = vm.helper.utils.d3
+        .tip()
+        .attr('class', 'd3-tip title-tip')
+        .html(function (d) {
+          return '<div class="title-tip">' + (d.name || d) + '</div>';
+        });
       vm._fullSvg.call(legendTip);
 
       // Draw legend, defaults to right
@@ -1465,7 +1718,8 @@
           .append('text')
           .attr('class', 'legend-title')
           .attr('x', 5)
-          .style('font-weight', 'bold')
+          .style('font-weight', 600)
+          .style('fill', TOKENS.text)
           .text(vm._config.legendTitle);
         // Wrap legend title if text size exceeds 70% of container
         var lWidth = vm._config.size.margin.right;
@@ -1593,24 +1847,14 @@
 
           // Cut label text if text size exceeds 80% of container
           legendCheck.selectAll('text').each(function (d) {
-            var _this = this;
-
             if (typeof d.name === 'string') {
               // getComputedTextLenght: Returns a float representing the computed length for the text within the element.
               if (this.getComputedTextLength() > lbWidth) {
-                (function () {
-                  d3.select(_this)
-                    .attr('title', d.name)
-                    .on('mouseover', legendTip.show)
-                    .on('mouseout', legendTip.hide);
-                  var i = 1;
-                  while (_this.getComputedTextLength() > lbWidth) {
-                    d3.select(_this).text(function (d) {
-                      return d['name'].slice(0, -i) + '...';
-                    });
-                    ++i;
-                  }
-                })();
+                d3.select(this)
+                  .attr('title', d.name)
+                  .on('mouseover', legendTip.show)
+                  .on('mouseout', legendTip.hide);
+                vm.helper.utils.fitWords(this, lbWidth);
               } else {
                 return d;
               }
@@ -1640,24 +1884,14 @@
           });
 
           legendCheck.selectAll('text').each(function (d) {
-            var _this2 = this;
-
             if (typeof d.name === 'string') {
               // getComputedTextLenght: Returns a float representing the computed length for the text within the element.
               if (this.getComputedTextLength() > lbWidth) {
-                (function () {
-                  d3.select(_this2)
-                    .attr('title', d.name)
-                    .on('mouseover', legendTip.show)
-                    .on('mouseout', legendTip.hide);
-                  var i = 1;
-                  while (_this2.getComputedTextLength() > lbWidth) {
-                    d3.select(_this2).text(function (d) {
-                      return d['name'].slice(0, -i) + '...';
-                    });
-                    ++i;
-                  }
-                })();
+                d3.select(this)
+                  .attr('title', d.name)
+                  .on('mouseover', legendTip.show)
+                  .on('mouseout', legendTip.hide);
+                vm.helper.utils.fitWords(this, lbWidth);
               } else {
                 return d;
               }
@@ -1676,6 +1910,14 @@
           .svg(vm._fullSvg)
           .totalRows(vm._config.legend.length)
           .viewport(d3.select('.empty-chart'))
+          // The chart's own height below the legend title, less room for the
+          // scroll hint, rather than whatever .empty-chart measures.
+          .availableHeight(
+            Math.max(
+              21,
+              vm._config.size.height - marginTop - lineNumber * 14 - 30
+            )
+          )
           .lineNumber(lineNumber);
 
         virtualScroller.data(vm._config.legend, function (d) {
@@ -1747,8 +1989,10 @@
           legend
             .append('rect')
             .attr('x', 0)
-            .attr('width', 18)
-            .attr('height', 18)
+            .attr('y', 4)
+            .attr('width', 10)
+            .attr('height', 10)
+            .attr('rx', 2)
             .attr('fill', function (d) {
               return vm._scales.color(d.name);
             });
@@ -1756,7 +2000,7 @@
 
         legend
           .append('text')
-          .attr('x', 20)
+          .attr('x', 16)
           .attr('y', 9)
           .attr('dy', '.35em')
           .attr('text-anchor', 'start')
@@ -1768,23 +2012,13 @@
         // Cut label text if text size exceeds 80% of container
         var _lbWidth = vm._config.size.margin.right - 19;
         legend.selectAll('text').each(function (d) {
-          var _this3 = this;
-
           if (typeof d.name === 'string') {
             if (this.getComputedTextLength() > _lbWidth) {
-              (function () {
-                d3.select(_this3)
-                  .attr('title', d.name)
-                  .on('mouseover', legendTip.show)
-                  .on('mouseout', legendTip.hide);
-                var i = 1;
-                while (_this3.getComputedTextLength() > _lbWidth) {
-                  d3.select(_this3).text(function (d) {
-                    return d['name'].slice(0, -i) + '...';
-                  });
-                  ++i;
-                }
-              })();
+              d3.select(this)
+                .attr('title', d.name)
+                .on('mouseover', legendTip.show)
+                .on('mouseout', legendTip.hide);
+              vm.helper.utils.fitWords(this, _lbWidth);
             } else {
               return d;
             }
@@ -1798,9 +2032,15 @@
 
       legendBox
         .selectAll('.legend text')
-        .attr('fill', vm._addStyle.legend.text.textColor)
+        .style('fill', vm._addStyle.legend.text.textColor)
         .attr('font-size', vm._addStyle.legend.text.fontSize)
         .attr('font-weight', vm._addStyle.legend.text.fontWeight);
+
+      if (vm._config.legendType !== 'checkbox') {
+        // Placed once the axes are drawn (Chart.draw): a key that moves under
+        // the chart goes below the x axis as actually drawn.
+        vm._plainLegendBox = legendBox;
+      }
 
       // Prevent default scrolling of all elements inside legendBox
       var isFirefox = typeof InstallTrigger !== 'undefined';
@@ -1841,6 +2081,68 @@
       });
     };
 
+    /**
+     * A key that doesn't fit the right margin (a phone, say) flows in rows
+     * under the chart instead, full names restored, and the SVG grows to hold
+     * it: the plot keeps its size.
+     * @param {d3.Selection} legendBox
+     */
+    function legendBelowWhenNarrow(legendBox) {
+      var vm = this; // eslint-disable-line no-invalid-this
+      var items = legendBox.selectAll('.legend');
+      if (items.empty()) return;
+      var margin = vm._config.size.margin;
+      var widest = 0;
+      items.select('text').each(function () {
+        var full = d3.select(this).attr('title');
+        if (full) d3.select(this).text(full);
+        widest = Math.max(widest, this.getComputedTextLength() + 16);
+      });
+      var title = legendBox.select('.legend-title');
+      var titleWidth = title.empty() ? 0 : title.node().getBBox().width;
+      if (widest + 10 <= margin.right && titleWidth <= margin.right) {
+        return;
+      }
+      var avail = vm._config.size.width - margin.left - 8;
+      var y = 0;
+      if (!title.empty()) {
+        title.text(vm._config.legendTitle).attr('x', 0).attr('y', 12);
+        y = 22;
+      }
+      var x = 0;
+      items.each(function () {
+        var w = this.getBBox().width + 14;
+        if (x > 0 && x + w > avail) {
+          x = 0;
+          y += 18;
+        }
+        d3.select(this).attr('transform', 'translate(' + x + ',' + y + ')');
+        x += w;
+      });
+      var height = y + 20;
+      // Under the x axis as drawn: staggered labels and its title included.
+      var top = vm._config.size.height + 4;
+      if (vm._xAxis && vm._xAxis.node()) {
+        var axisBox = vm._xAxis.node().getBBox();
+        var axisY = /translate\(\s*[-\d.e]+[ ,]+([-\d.e]+)/.exec(
+          vm._xAxis.attr('transform') || ''
+        );
+        var axisBottom =
+          margin.top +
+          (axisY ? +axisY[1] : vm._height) +
+          axisBox.y +
+          axisBox.height;
+        top = Math.max(top, axisBottom + 10);
+      }
+      legendBox.attr('transform', 'translate(' + margin.left + ',' + top + ')');
+      height += top - vm._config.size.height;
+      var svgWidth = vm._fullSvg.attr('width');
+      var svgHeight = vm._config.size.height + height + 8;
+      vm._fullSvg
+        .attr('height', svgHeight)
+        .attr('viewBox', '0 0 ' + svgWidth + ' ' + svgHeight);
+    }
+
     Chart.drawGrid = function () {
       var vm = this;
       return vm;
@@ -1856,9 +2158,12 @@
        */
 
       //Axes tooltip
-      var axesTip = vm.helper.utils.d3.tip().html(function (d) {
-        return '<div class="title-tip">' + d + '</div>';
-      });
+      var axesTip = vm.helper.utils.d3
+        .tip()
+        .attr('class', 'd3-tip title-tip')
+        .html(function (d) {
+          return '<div class="title-tip">' + d + '</div>';
+        });
 
       if (
         (!vm._config.yAxis ||
@@ -1937,25 +2242,13 @@
         // Add ellipsis to cut label text when too long
         // for yAxis on the left
         yAxis.selectAll('text').each(function (d) {
-          var _this4 = this;
-
           var element = this;
           if (typeof d === 'string') {
             if (this.getComputedTextLength() > 0.8 * vm._margin.left) {
-              (function () {
-                d3.select(element)
-                  .on('mouseover', axesTip.show)
-                  .on('mouseout', axesTip.hide);
-                var i = 1;
-                while (_this4.getComputedTextLength() > 0.8 * vm._margin.left) {
-                  d3.select(_this4)
-                    .text(function (d) {
-                      return d.slice(0, -i) + '...';
-                    })
-                    .attr('title', d);
-                  ++i;
-                }
-              })();
+              d3.select(element)
+                .on('mouseover', axesTip.show)
+                .on('mouseout', axesTip.hide);
+              vm.helper.utils.fitWords(this, 0.8 * vm._margin.left);
             } else {
               return d;
             }
@@ -2213,16 +2506,71 @@
       }
 
       /**
+       * Put the y axis title just clear of the widest tick label, so it never
+       * sits on the numbers. When the left margin has no room for it, the title
+       * goes above the axis instead, reading left to right.
+       * @param {d3.Selection} axis the y axis group
+       */
+      function placeYAxisTitle(axis) {
+        var title = axis.select('.axis-title');
+        if (!axis.node() || title.empty()) return;
+        var widest =
+          d3.max(
+            axis
+              .selectAll('.tick text')
+              .nodes()
+              .map(function (n) {
+                return n.getComputedTextLength();
+              })
+          ) || 0;
+        var offset =
+          widest + (vm._addStyle.yAxis.axis.paddingTick || 0) + 6 + 10;
+        var height = title.node().getBBox().height || 12;
+        if (offset + height <= vm._margin.left) {
+          title
+            .attr('transform', 'rotate(-90)')
+            .attr('x', -vm._height / 2)
+            .attr('y', -offset)
+            .attr('text-anchor', 'middle');
+        } else if (vm._margin.top >= height + 10) {
+          // Above the axis, clear of the top tick label.
+          title
+            .attr('transform', null)
+            .attr(
+              'x',
+              -(widest + (vm._addStyle.yAxis.axis.paddingTick || 0) + 6)
+            )
+            .attr('y', -10)
+            .attr('text-anchor', 'start');
+        } else {
+          // No room above either: on the top gridline, just inside the plot,
+          // with a halo so the line doesn't strike it through.
+          title
+            .attr('transform', null)
+            .attr('x', 6)
+            .attr('y', 0)
+            .attr('dy', '0.35em')
+            .attr('text-anchor', 'start')
+            .style('stroke', TOKENS.surface)
+            .style('stroke-width', 4)
+            .style('paint-order', 'stroke');
+        }
+      }
+
+      /**
        * Let's style axes
        */
       // Style Y axis
       if (vm._config.yAxis.enabled !== false && vm._addStyle.yAxis.enabled) {
+        // d3.axis sets font-family="sans-serif" on the group; the axis takes
+        // the page's font instead.
+        yAxis.attr('font-family', null);
         // Axis line
         yAxis
           .selectAll('.domain')
           .attr('stroke-linecap', 'round')
           .attr('stroke-width', vm._addStyle.yAxis.axis.strokeWidth)
-          .attr('stroke', vm._addStyle.yAxis.axis.strokeColor)
+          .style('stroke', vm._addStyle.yAxis.axis.strokeColor)
           .attr('opacity', vm._addStyle.yAxis.axis.strokeOpacity);
 
         //axis title
@@ -2230,15 +2578,16 @@
           .selectAll('.axis-title')
           .attr('font-size', vm._addStyle.yAxis.title.fontSize)
           .attr('font-weight', vm._addStyle.yAxis.title.fontWeight)
-          .attr('fill', vm._addStyle.yAxis.title.textColor)
+          .style('fill', vm._addStyle.yAxis.title.textColor)
           .attr('text-anchor', vm._addStyle.yAxis.title.textAnchor);
 
         // Tick lines
         yAxis
           .selectAll('.tick line')
           .attr('stroke-width', vm._addStyle.yAxis.ticks.strokeWidth)
-          .attr('stroke', vm._addStyle.yAxis.ticks.strokeColor)
+          .style('stroke', vm._addStyle.yAxis.ticks.strokeColor)
           .attr('stroke-opacity', vm._addStyle.yAxis.ticks.opacity)
+          .attr('shape-rendering', 'crispEdges')
           .attr('width', vm._addStyle.yAxis.ticks.tickWidth)
           // Condition gridline
           .attr('stroke-dasharray', vm._addStyle.yAxis.ticks.gridDashed)
@@ -2250,7 +2599,7 @@
         if (vm._addStyle.yAxis.ticks.grid) {
           yAxis
             .selectAll('.tick:first-of-type line:first-of-type')
-            .attr('stroke', 'none');
+            .style('stroke', 'none');
         }
 
         // Tick text
@@ -2258,29 +2607,34 @@
           .selectAll('.tick text')
           .attr('font-size', vm._addStyle.yAxis.labels.fontSize)
           .attr('font-weight', vm._addStyle.yAxis.labels.fontWeight)
-          .attr('fill', vm._addStyle.yAxis.labels.textColor)
+          .style('fill', vm._addStyle.yAxis.labels.textColor)
+          .style('font-variant-numeric', 'tabular-nums')
           .attr('text-anchor', vm._addStyle.yAxis.labels.textAnchor)
           .attr(
             'transform',
             'translate(-' + vm._addStyle.yAxis.axis.paddingTick + ', 0)'
           );
+
+        placeYAxisTitle(yAxis);
       }
 
       // Style X axis
       if (vm._config.xAxis.enabled !== false && vm._addStyle.xAxis.enabled) {
+        vm._xAxis.attr('font-family', null);
         // Axis line
         vm._xAxis
           .selectAll('.domain')
           .attr('stroke-linecap', 'round')
           .attr('stroke-width', vm._addStyle.xAxis.axis.strokeWidth)
-          .attr('stroke', vm._addStyle.xAxis.axis.strokeColor)
-          .attr('opacity', vm._addStyle.xAxis.axis.strokeOpacity);
+          .style('stroke', vm._addStyle.xAxis.axis.strokeColor)
+          .attr('opacity', vm._addStyle.xAxis.axis.strokeOpacity)
+          .attr('shape-rendering', 'crispEdges');
 
         // Tick lines
         vm._xAxis
           .selectAll('.tick line')
           .attr('stroke-width', vm._addStyle.xAxis.ticks.strokeWidth)
-          .attr('stroke', vm._addStyle.xAxis.ticks.strokeColor)
+          .style('stroke', vm._addStyle.xAxis.ticks.strokeColor)
           .attr(
             'transform',
             'translate(0, ' + vm._addStyle.xAxis.axis.paddingTick + ')'
@@ -2289,7 +2643,7 @@
         if (vm._addStyle.xAxis.ticks.grid) {
           vm._xAxis
             .selectAll('.tick:first-of-type line:first-of-type')
-            .attr('stroke', 'none');
+            .style('stroke', 'none');
         }
 
         // Tick text
@@ -2297,7 +2651,8 @@
           .selectAll('.tick text')
           .attr('font-size', vm._addStyle.xAxis.labels.fontSize)
           .attr('font-weight', vm._addStyle.xAxis.labels.fontWeight)
-          .attr('fill', vm._addStyle.xAxis.labels.textColor)
+          .style('fill', vm._addStyle.xAxis.labels.textColor)
+          .style('font-variant-numeric', 'tabular-nums')
           .attr('text-anchor', vm._addStyle.xAxis.labels.textAnchor)
           .attr(
             'transform',
@@ -2309,68 +2664,56 @@
           );
       }
 
-      var biggestLabelWidth = d3.max(
-        d3
-          .select('.x.axis')
-          .selectAll('text')
-          .nodes()
-          .map(function (o) {
+      // Category labels that don't fit are thinned (every second, third, ...
+      // label shown), never turned sideways or cut. Measured on this chart's
+      // own axis: a page-wide '.x.axis' selector measured the first chart on
+      // the page instead.
+      var xTickTexts = vm._xAxis
+        ? vm._xAxis.selectAll('.tick text')
+        : d3.selectAll([]);
+      var xStaggered = false;
+      var biggestLabelWidth =
+        d3.max(
+          xTickTexts.nodes().map(function (o) {
             return o.getComputedTextLength();
           })
-      );
+        ) || 0;
       if (
-        !vm._config.xAxis ||
-        (vm._config.xAxis && vm._config.xAxis.enabled !== false)
+        vm._xAxis &&
+        !vm._addStyle.xAxis.labels.rotate &&
+        (!vm._config.xAxis ||
+          (vm._config.xAxis && vm._config.xAxis.enabled !== false))
       ) {
-        // Add ellipsis to cut label text
-        // when it is too long
-
-        // Biggest label computed text length
-
-        var xBandWidth =
-          (vm._scales.x.bandwidth
-            ? vm._scales.x.bandwidth()
-            : (vm._config.size.width -
-                (vm._config.size.margin.left + vm._config.size.margin.right)) /
-              vm._scales.x.ticks()) - 5;
-        if (biggestLabelWidth > xBandWidth) {
-          vm._addStyle.xAxis.labels.rotate = true;
-          // Biggest label doesn't fit
-          vm._xAxis.selectAll('text').each(function (d) {
-            var _this5 = this;
-
-            if (typeof d === 'string') {
-              // Vertical labels
-              d3.select(this)
-                .attr('text-anchor', 'end')
-                .attr('dy', 0)
-                .attr('transform', 'translate(-6,12)rotate(-90)');
-              // Still doesn't fit!
-              if (
-                this.getComputedTextLength() >
-                0.8 * vm._config.size.margin.bottom
-              ) {
-                (function () {
-                  d3.select(_this5)
-                    .on('mouseover', axesTip.show)
-                    .on('mouseout', axesTip.hide);
-                  var i = 1;
-                  while (
-                    _this5.getComputedTextLength() >
-                    0.8 * vm._config.size.margin.bottom
-                  ) {
-                    d3.select(_this5)
-                      .text(function (d) {
-                        return d.slice(0, -i) + '...';
-                      })
-                      .attr('title', d);
-                    ++i;
-                  }
-                })();
-              } else {
-                return d;
-              }
-            }
+        var tickNodes = vm._xAxis.selectAll('.tick').nodes();
+        var tickX = function tickX(node) {
+          var m = /translate\(\s*([-\d.e]+)/.exec(
+            node.getAttribute('transform') || ''
+          );
+          return m ? +m[1] : 0;
+        };
+        var tickStep =
+          tickNodes.length > 1
+            ? Math.abs(tickX(tickNodes[1]) - tickX(tickNodes[0]))
+            : Infinity;
+        var xTicks = vm._xAxis.selectAll('.tick');
+        if (
+          biggestLabelWidth + 8 > tickStep &&
+          vm._scales.x.bandwidth &&
+          xTicks.size() <= 12 &&
+          biggestLabelWidth + 8 <= 2 * tickStep
+        ) {
+          // A short list of categories: every one keeps its name, on two
+          // alternating rows (thinning would leave bars unnamed).
+          xStaggered = true;
+          xTicks.each(function (d, i) {
+            if (i % 2) d3.select(this).select('text').attr('dy', '1.91em');
+          });
+        } else if (biggestLabelWidth + 8 > tickStep) {
+          var every = Math.ceil((biggestLabelWidth + 8) / tickStep);
+          xTicks.each(function (d, i) {
+            d3.select(this)
+              .select('text')
+              .style('display', i % every === 0 ? null : 'none');
           });
         }
       }
@@ -2381,17 +2724,18 @@
           .selectAll('.axis-title')
           .attr('font-size', vm._addStyle.xAxis.title.fontSize)
           .attr('font-weight', vm._addStyle.xAxis.title.fontWeight)
-          .attr('fill', vm._addStyle.xAxis.title.textColor)
+          .style('fill', vm._addStyle.xAxis.title.textColor)
           .attr('text-anchor', vm._addStyle.xAxis.title.textAnchor)
           .attr(
             'transform',
             'translate(0, ' +
-              (vm._addStyle.xAxis.labels.rotate
+              ((vm._addStyle.xAxis.labels.rotate
                 ? d3.min([
                     vm._config.size.margin.bottom * 0.7,
                     biggestLabelWidth,
                   ])
                 : vm._addStyle.xAxis.axis.paddingTick) +
+                (xStaggered ? 14 : 0)) +
               ')'
           );
       }
@@ -2754,7 +3098,12 @@
       vm._config = config ? config : {};
       vm._data = [];
       vm._scales = {};
-      console.log(vm._config);
+      if (vm._config.maxThickness === undefined) {
+        vm._config.maxThickness = 56;
+      }
+      if (vm._config.barFill === undefined) {
+        vm._config.barFill = 2 / 3;
+      }
       vm._tip = vm.utils.d3
         .tip()
         .attr(
@@ -2856,6 +3205,28 @@
       return vm;
     };
 
+    /**
+     * The thickest a bar may be, in px; the rest of its slot is space.
+     * Default 56. Pass 0 for no limit.
+     * @param {number} px
+     */
+    Bars.maxThickness = function (px) {
+      var vm = this;
+      vm._config.maxThickness = px;
+      return vm;
+    };
+
+    /**
+     * The share of its slot a bar fills, 0 to 1. Default 2/3; 0.9 is the old
+     * look, bars nearly touching.
+     * @param {number} ratio
+     */
+    Bars.barFill = function (ratio) {
+      var vm = this;
+      vm._config.barFill = ratio;
+      return vm;
+    };
+
     Bars.sortBy = function (option) {
       //option = string [asc,desc]
       //option = array for groupBy and stackBy
@@ -2934,6 +3305,12 @@
     Bars.scales = function () {
       var vm = this;
       var config;
+      // Every band scale caps its bar thickness (see Bars.maxThickness).
+      var scale = function scale(data, cfg) {
+        cfg.maxBandwidth = vm._config.maxThickness;
+        cfg.bandFill = vm._config.barFill;
+        return vm.utils.generateScale(data, cfg);
+      };
       // vm._scales = scales;
       /* Use
        * vm._config.x
@@ -2953,7 +3330,7 @@
         if (vm._config.xAxis.domains) {
           config.domains = vm._config.xAxis.domains;
         }
-        vm._scales.x = vm.utils.generateScale(vm._data, config);
+        vm._scales.x = scale(vm._data, config);
 
         config = {
           column: vm._config.y,
@@ -2964,7 +3341,7 @@
         if (vm._config.yAxis.domains) {
           config.domains = vm._config.yAxis.domains;
         }
-        vm._scales.y = vm.utils.generateScale(vm._data, config);
+        vm._scales.y = scale(vm._data, config);
       }
 
       //GroupBy bars on the xAxis
@@ -2983,7 +3360,7 @@
         if (vm._config.xAxis.domains) {
           config.domains = vm._config.xAxis.domains;
         }
-        vm._scales.x = vm.utils.generateScale(vm._data, config);
+        vm._scales.x = scale(vm._data, config);
 
         /* Generate groupBy scale */
         config = {
@@ -2992,7 +3369,7 @@
           groupBy: 'children',
           range: [0, vm._scales.x.bandwidth()],
         };
-        vm._scales.groupBy = vm.utils.generateScale(vm._data, config);
+        vm._scales.groupBy = scale(vm._data, config);
         //vm.chart.scales.groupBy = vm._scales.groupBy;
 
         /* Generate y scale */
@@ -3006,7 +3383,7 @@
         if (vm._config.yAxis.domains) {
           config.domains = vm._config.yAxis.domains;
         }
-        vm._scales.y = vm.utils.generateScale(vm._data, config);
+        vm._scales.y = scale(vm._data, config);
       }
 
       //GroupBy bars on the yAxis
@@ -3025,7 +3402,7 @@
         if (vm._config.yAxis.domains) {
           config.domains = vm._config.yAxis.domains;
         }
-        vm._scales.y = vm.utils.generateScale(vm._data, config);
+        vm._scales.y = scale(vm._data, config);
 
         /* Generate groupBy scale */
         config = {
@@ -3034,7 +3411,7 @@
           groupBy: 'children',
           range: [0, vm._scales.y.bandwidth()],
         };
-        vm._scales.groupBy = vm.utils.generateScale(vm._data, config);
+        vm._scales.groupBy = scale(vm._data, config);
         //vm.chart.scales.groupBy = vm._scales.groupBy;
 
         /* Generate x scale */
@@ -3048,7 +3425,7 @@
         if (vm._config.xAxis.domains) {
           config.domains = vm._config.xAxis.domains;
         }
-        vm._scales.x = vm.utils.generateScale(vm._data, config);
+        vm._scales.x = scale(vm._data, config);
       }
 
       //Stack bars on the xAxis
@@ -3067,7 +3444,7 @@
         if (vm._config.xAxis.domains) {
           config.domains = vm._config.xAxis.domains;
         }
-        vm._scales.x = vm.utils.generateScale(vm._data, config);
+        vm._scales.x = scale(vm._data, config);
 
         /* Generate y scale */
         config = {
@@ -3080,7 +3457,7 @@
         if (vm._config.yAxis.domains) {
           config.domains = vm._config.yAxis.domains;
         }
-        vm._scales.y = vm.utils.generateScale(vm._data, config);
+        vm._scales.y = scale(vm._data, config);
       }
 
       // Stack bars on the yAxis
@@ -3099,7 +3476,7 @@
         if (vm._config.xAxis.domains) {
           config.domains = vm._config.xAxis.domains;
         }
-        vm._scales.x = vm.utils.generateScale(vm._data, config);
+        vm._scales.x = scale(vm._data, config);
 
         /* Generate y scale */
         config = {
@@ -3112,7 +3489,7 @@
         if (vm._config.yAxis.domains) {
           config.domains = vm._config.yAxis.domains;
         }
-        vm._scales.y = vm.utils.generateScale(vm._data, config);
+        vm._scales.y = scale(vm._data, config);
       }
 
       //vm.chart.scales.x = vm._scales.x;
@@ -3205,6 +3582,61 @@
             ? vm.utils.format(vm._config.xAxis, true)(d[vm._config.x])
             : '';
         });
+
+      var labels = vm.chart
+        .svg()
+        .selectAll('.dbox-label')
+        .attr('font-size', 12)
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
+        .style('font-variant-numeric', 'tabular-nums');
+      // Columns: when a value is wider than its column, the labels would run
+      // into each other, so none is drawn; the axis and tooltip carry them.
+      if (vm._scales.x.step) {
+        var widest =
+          d3.max(
+            labels.nodes().map(function (n) {
+              return n.getComputedTextLength();
+            })
+          ) || 0;
+        if (widest + 4 > vm._scales.x.step()) {
+          labels.style('display', 'none');
+        }
+      }
+      // Bars (horizontal): each value centred on its bar, just past the end
+      // for a positive value and just before it for a negative one. A value
+      // that would leave the plot (past the chart's right edge, or into the
+      // category names on the left) goes inside the end of its bar instead, in
+      // ink that reads on the bar.
+      if (vm._scales.y.step && !vm._scales.x.step) {
+        var band = vm._scales.y.bandwidth();
+        var rightEdge = vm.chart.width + vm._config.size.margin.right;
+        labels.each(function (d) {
+          var v = +d[vm._config.x];
+          var end = vm._scales.x(v);
+          var label = d3
+            .select(this)
+            .attr('transform', null)
+            .attr('y', vm._scales.y(d[vm._config.y]) + band / 2)
+            .attr('dy', '0.35em')
+            .attr('x', v < 0 ? end - 6 : end + 6)
+            .attr('text-anchor', v < 0 ? 'end' : 'start');
+          var w = this.getComputedTextLength();
+          var leaves = v < 0 ? end - 6 - w < 0 : end + 6 + w > rightEdge;
+          if (leaves) {
+            label
+              .classed('dbox-on-mark', true)
+              .attr('x', v < 0 ? end + 6 : end - 6)
+              .attr('text-anchor', v < 0 ? 'start' : 'end')
+              .style(
+                'fill',
+                vm.utils.inkOn(vm._scales.color(d[vm._config.fill]))
+              );
+          }
+        });
+      }
 
       // charContainer.enter().append('text')
       //   .attr('class', 'dbox-label-coefficient dbox-label-bars-coefficient')
@@ -3306,7 +3738,6 @@
             ? vm._scales.color(d[vm._config.fill])
             : vm._getQuantileColor(d[vm._config.fill], 'default');
         })
-        .style('opacity', 0.9)
         .on('mouseover', function (d, i) {
           if (
             vm._config.hasOwnProperty('quantiles') &&
@@ -3455,6 +3886,32 @@
                 });
             });
         });
+
+      // The values in the page's secondary text colour. When the widest is
+      // wider than one bar's slot they would run into each other, so none is
+      // drawn (the axis and tooltip carry them), as with plain columns.
+      var labels = vm.chart
+        .svg()
+        .selectAll('.grouped .dbox-label')
+        .attr('font-size', 12)
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
+        .style('font-variant-numeric', 'tabular-nums');
+      var widest =
+        d3.max(
+          labels.nodes().map(function (n) {
+            return n.getComputedTextLength();
+          })
+        ) || 0;
+      var slot = vm._scales.groupBy.step
+        ? vm._scales.groupBy.step()
+        : vm._scales.groupBy.bandwidth();
+      var tooTight = vm._config.x
+        ? widest + 2 > slot
+        : vm._scales.groupBy.bandwidth() < 13;
+      if (tooTight) labels.style('display', 'none');
     };
 
     Bars._drawGroupByXAxis = function () {
@@ -3657,57 +4114,43 @@
     /**
      * Draw Stack Labels
      */
+    /**
+     * Each stacked segment's value, centred in the segment, only where it
+     * fits, in the ink that reads on the segment's colour (they inherited the
+     * segment's own fill before, and could not be seen).
+     */
     Bars.drawStackLabels = function () {
       var vm = this;
-      var groups = vm.chart.svg().selectAll('.division');
-      var index = 0;
-      groups.each(function (data) {
-        var _this = this;
-
-        var stacks = d3.select(this).selectAll('rect').nodes();
-        // Get rect height to condition label drawing
-        data.forEach(function (d) {
-          var el = _this;
-          var dat = d;
-          var rect = stacks[index];
-          index++;
-          var rectH = rect.getBBox().height;
-          //var rectW = rect.getBBox().width;
-          if (rectH > 35) {
-            d3.select(el)
+      vm.chart
+        .svg()
+        .selectAll('.division')
+        .each(function (series) {
+          var group = d3.select(this);
+          var fill = group.attr('fill');
+          var ink = vm.utils.inkOn(fill);
+          group.selectAll('rect').each(function (d) {
+            var box = this.getBBox();
+            var value = d.data[series.key];
+            if (!value || box.height < 18 || box.width < 24) return;
+            // The label carries its segment's data ([y0, y1] and the row), so a
+            // host can reformat it without matching labels to segments.
+            var label = group
               .append('text')
-              .attr('class', 'dbox-label')
+              .datum(d)
+              .attr('class', 'dbox-label dbox-on-mark')
               .attr('text-anchor', 'middle')
-              .attr('transform', function () {
-                var barReference;
-                if (vm._config.x) {
-                  barReference = vm._scales.x.bandwidth();
-                  return (
-                    'translate(' +
-                    (vm._scales.x(dat.data[vm._config.x]) + barReference / 2) +
-                    ',' +
-                    (vm._scales.y(dat[1]) + 20) +
-                    ')'
-                  );
-                }
-                barReference = vm._scales.y.bandwidth();
-                return (
-                  'translate(' +
-                  (vm._scales.x(dat.data[1]) - 30) +
-                  ',' +
-                  (vm._scales.y(dat.data[vm._config.y]) + barReference / 2) +
-                  ')'
-                );
-              })
-              .text(function () {
-                return dat.data[data.key]
-                  ? vm.utils.format(null, true)(dat.data[data.key])
-                  : '';
-              });
-          }
+              .attr('x', box.x + box.width / 2)
+              .attr('y', box.y + box.height / 2)
+              .attr('dy', '0.35em')
+              .attr('font-size', 12)
+              .style('fill', ink)
+              .style('font-variant-numeric', 'tabular-nums')
+              .style('pointer-events', 'none')
+              .text(vm.utils.format(null, true)(value));
+            var w = label.node().getComputedTextLength();
+            if (w > box.width - 6) label.remove();
+          });
         });
-        index = 0;
-      });
     };
 
     /**
@@ -3749,6 +4192,12 @@
         })
         .enter()
         .append('rect')
+        // A hairline in the page's surface colour between stacked segments,
+        // except on slivers it would erase.
+        .style('stroke', 'var(--dbox-surface, Canvas)')
+        .attr('stroke-width', function (d) {
+          return Math.abs(vm._scales.y(d[0]) - vm._scales.y(d[1])) >= 3 ? 1 : 0;
+        })
         .attr('y', function (d) {
           return vm._scales.y(d[1]);
         })
@@ -3841,6 +4290,10 @@
         })
         .enter()
         .append('rect')
+        .style('stroke', 'var(--dbox-surface, Canvas)')
+        .attr('stroke-width', function (d) {
+          return Math.abs(vm._scales.x(d[1]) - vm._scales.x(d[0])) >= 3 ? 1 : 0;
+        })
         .attr('y', function (d) {
           return vm._scales.y(d.data[vm._config.y]);
         })
@@ -6264,6 +6717,11 @@
     return Distro;
   }
 
+  /** Gap between the row labels and the first column, in px. */
+  var PLOT_OFFSET = 17;
+  /** Space kept to the right of the plot for the colour legend, in px. */
+  var LEGEND_WIDTH = 76;
+
   /*
    * Heatmap Chart
    */
@@ -6339,11 +6797,49 @@
 
     /**
      * Personalize border radius (rx, ry) for each rect
-     * @param {number} radius - value to be set, default is 5
+     * @param {number} radius - value to be set, default is 0 (square cells)
      */
     Heatmap.borderRadius = function (radius) {
       var vm = this;
       vm._config.borderRadius = radius;
+      return vm;
+    };
+
+    /**
+     * Space between cells, in px, painted in the surface colour. Default 0, so
+     * the cells read as one surface and narrow cells (one year each, say) stay
+     * visible.
+     * @param {number} px
+     */
+    Heatmap.cellGap = function (px) {
+      var vm = this;
+      vm._config.cellGap = px;
+      return vm;
+    };
+
+    /**
+     * How values map to the colours given with colors():
+     * - 'sequential' (default): continuous, from the lowest value to the highest;
+     * - 'diverging': continuous, centred on options.midpoint (default 0), the
+     *   two arms equal unless options.symmetric is false;
+     * - 'quantile': one colour per equal-count class, so colour means rank.
+     * @param {string} type
+     * @param {Object} [options]
+     */
+    Heatmap.colorScale = function (type, options) {
+      var vm = this;
+      vm._config.colorScale = type;
+      vm._config.colorScaleOptions = options || {};
+      return vm;
+    };
+
+    /**
+     * Print each cell's value inside it (off by default).
+     * @param {boolean} on
+     */
+    Heatmap.labels = function (on) {
+      var vm = this;
+      vm._config.cellLabels = !!on;
       return vm;
     };
 
@@ -6422,17 +6918,24 @@
       /**
        * Calculate grid width and height according to chart size
        */
-      vm._gridWidth = Math.floor(
+      // Fractional sizes: flooring to whole pixels is what made one-pixel
+      // cells vanish. The legend gets its own space, beside the plot.
+      var legendSpace = vm._config.hasOwnProperty('legendTitle')
+        ? LEGEND_WIDTH
+        : 0;
+      vm._gridWidth = Math.max(
+        0,
         (vm._config.size.width -
-          (vm._config.size.margin.left + vm._config.size.margin.right)) /
+          (vm._config.size.margin.left + vm._config.size.margin.right) -
+          PLOT_OFFSET -
+          legendSpace) /
           vm._config.xCategories.length
       );
 
-      vm._gridHeight = Math.floor(
+      vm._gridHeight =
         (vm._config.size.height -
           (vm._config.size.margin.top + vm._config.size.margin.bottom)) /
-          vm._config.yCategories.length
-      );
+        vm._config.yCategories.length;
 
       vm._data = data.map(function (d) {
         var m = {
@@ -6454,170 +6957,229 @@
       return vm;
     };
 
-    Heatmap.drawColorLegend = function () {
+    Heatmap.buildColorScale = function () {
       var vm = this;
-
-      var domain = vm._config.colors;
-      var quantilePosition = d3
-        .scaleBand()
-        .rangeRound([vm._config.size.height * 0.8, 0])
-        .domain(domain);
-      //Add gradient legend
-      //defaults to right position
-      var legend = d3
-        .select(vm._config.bindTo)
-        .select('svg')
-        .append('g')
-        .attr('class', 'legend quantized')
-        .attr(
-          'transform',
-          'translate(' +
-            (vm._config.size.width - vm._config.size.legendTranslate) +
-            ',' +
-            vm._config.size.height * 0.1 +
-            ')'
-        );
-
-      // legend background
-      legend
-        .append('rect')
-        .attr('x', -50)
-        .attr('y', -35)
-        .attr('width', 100)
-        .attr('height', vm._config.size.height - 10)
-        .attr('rx', 10)
-        .attr('ry', 10)
-        .attr('class', 'legend-background')
-        .attr('fill', 'rgba(255,255,255,0.6)');
-
-      // legend title
-      legend
-        .append('text')
-        .attr('x', 0)
-        .attr('y', -12)
-        .attr('class', 'legend-title')
-        .attr('text-anchor', 'middle')
-        .text(vm._config.legendTitle);
-
-      var quantiles = legend
-        .selectAll('.quantile')
-        .data(vm._config.colors)
-        .enter()
-        .append('g')
-        .attr('class', 'quantile')
-        .attr('transform', function (d) {
-          return 'translate(-20, ' + quantilePosition(d) + ')';
+      var colors =
+        vm._config.colors && vm._config.colors.length
+          ? vm._config.colors
+          : ['#cde2fb', '#104281'];
+      var values = vm._data
+        .map(function (d) {
+          return d.value;
+        })
+        .filter(function (v) {
+          return !Number.isNaN(v);
         });
+      var type = vm._config.colorScale || 'sequential';
+      var opts = vm._config.colorScaleOptions || {};
 
-      // Rect
-      quantiles
-        .append('rect')
-        .attr('x', -15)
-        .attr('y', 0)
-        .attr('width', 18)
-        .attr('height', quantilePosition.bandwidth())
-        .attr('fill', function (d) {
-          return d;
-        });
+      if (type === 'quantile' || colors.length < 2) {
+        return d3.scaleQuantile().domain(values).range(colors);
+      }
 
-      //top text is the max value
-      quantiles
-        .append('text')
-        .attr('x', 17)
-        .attr('y', 5)
-        .attr('class', 'top-label')
-        .attr('text-anchor', 'left')
-        .text(function (d) {
-          var max = vm._scales.color.invertExtent(d)[1];
-          if (vm._config.legendTitle === 'Porcentaje' && max > 100) {
-            max = 100;
-          }
-          return vm.utils.format()(max);
+      var ext = d3.extent(values);
+      var domain;
+      if (type === 'diverging') {
+        var mid = opts.midpoint !== undefined ? +opts.midpoint : 0;
+        var lo = ext[0];
+        var hi = ext[1];
+        if (opts.symmetric !== false) {
+          var r = Math.max(Math.abs(lo - mid), Math.abs(hi - mid));
+          lo = mid - r;
+          hi = mid + r;
+        }
+        var m = (colors.length - 1) / 2;
+        domain = colors.map(function (c, i) {
+          return i <= m
+            ? lo + (mid - lo) * (i / m)
+            : mid + (hi - mid) * ((i - m) / (colors.length - 1 - m));
         });
-
-      //top text is the min value
-      quantiles
-        .append('text')
-        .attr('x', 17)
-        .attr('y', vm._config.size.height / 5 - 18)
-        .attr('class', 'bottom-label')
-        .attr('text-anchor', 'left')
-        .text(function (d, i) {
-          if (i === 0) {
-            var min = vm._scales.color.invertExtent(d)[0];
-            return vm.utils.format()(min);
-          } else {
-            return '';
-          }
+        vm._colorDomain = [lo, mid, hi];
+      } else {
+        domain = colors.map(function (c, i) {
+          return ext[0] + (ext[1] - ext[0]) * (i / (colors.length - 1));
         });
+        vm._colorDomain = [ext[0], ext[1]];
+      }
+      return d3
+        .scaleLinear()
+        .domain(domain)
+        .range(colors)
+        .interpolate(d3.interpolateLab)
+        .clamp(true);
     };
 
+    /**
+     * The colour legend, in the space kept for it to the right of the plot: a
+     * thin vertical bar (continuous scales) or one block per class (quantile),
+     * with its values beside it and its title above.
+     */
+    Heatmap.drawColorLegend = function () {
+      var vm = this;
+      var scale = vm._scales.color;
+      var fmt = vm.utils.format();
+      var plotRight =
+        PLOT_OFFSET + vm._config.xCategories.length * vm._gridWidth;
+      var plotH = vm._config.yCategories.length * vm._gridHeight;
+      var barW = 10;
+
+      var legend = vm.chart
+        .svg()
+        .append('g')
+        .attr('class', 'legend dbox-color-legend')
+        .attr('transform', 'translate(' + (plotRight + 14) + ',0)');
+
+      // The title above the bar, on up to two lines.
+      var top = 0;
+      if (vm._config.legendTitle) {
+        var title = legend
+          .append('text')
+          .attr('class', 'legend-title')
+          .attr('x', 0)
+          .attr('y', 10)
+          .attr('font-size', 12)
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
+          .text(vm._config.legendTitle);
+        vm.utils.wrap(title, LEGEND_WIDTH - 8);
+        top = 8 + Math.max(1, title.selectAll('tspan').size()) * 14;
+      }
+      var barH = Math.max(48, plotH - top);
+
+      var labels = [];
+      if (scale.quantiles) {
+        var classes = scale.range();
+        var h = barH / classes.length;
+        classes.forEach(function (c, i) {
+          // Highest class on top.
+          var y0 = top + (classes.length - 1 - i) * h;
+          legend
+            .append('rect')
+            .attr('x', 0)
+            .attr('y', y0)
+            .attr('width', barW)
+            .attr('height', h + 0.5)
+            .attr('fill', c);
+          var ext = scale.invertExtent(c);
+          if (i === 0) labels.push({ y: y0 + h, v: ext[0] });
+          labels.push({ y: y0, v: ext[1] });
+        });
+      } else {
+        var steps = 48;
+        var dom = vm._colorDomain;
+        var lo = dom[0];
+        var hi = dom[dom.length - 1];
+        var y = d3
+          .scaleLinear()
+          .domain([lo, hi])
+          .range([top + barH, top]);
+        d3.range(steps).forEach(function (i) {
+          var v0 = lo + ((hi - lo) * i) / steps;
+          var v1 = lo + ((hi - lo) * (i + 1)) / steps;
+          legend
+            .append('rect')
+            .attr('x', 0)
+            .attr('y', y(v1))
+            .attr('width', barW)
+            .attr('height', Math.abs(y(v0) - y(v1)) + 0.5)
+            .attr('fill', scale((v0 + v1) / 2));
+        });
+        dom.forEach(function (v) {
+          labels.push({ y: y(v), v: v });
+        });
+      }
+
+      labels.forEach(function (l) {
+        legend
+          .append('text')
+          .attr('class', 'legend-label')
+          .attr('x', barW + 6)
+          .attr('y', l.y)
+          .attr('dy', '0.35em')
+          .attr('font-size', 12)
+          .style(
+            'fill',
+            'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))'
+          )
+          .style('font-variant-numeric', 'tabular-nums')
+          .text(fmt(l.v));
+      });
+    };
+
+    /**
+     * Each cell's value, centred in the cell, only where it fits, in the ink
+     * that reads on that cell's colour. Zero is printed; a missing value isn't.
+     */
     Heatmap.drawLabels = function () {
       var vm = this;
-      var cards = vm.chart
+      // One number of decimals for every cell, from the spread of the values
+      // ("-0.30", "0.01", "1.20", not "-0.3", "0.006", "1.2").
+      var values = vm._data
+        .map(function (d) {
+          return +d.value;
+        })
+        .filter(function (v) {
+          return isFinite(v);
+        });
+      var ext = d3.extent(values);
+      var step =
+        values.length > 1 && ext[1] > ext[0] ? (ext[1] - ext[0]) / 50 : 1;
+      var decimals = Math.max(0, Math.min(3, d3.precisionFixed(step)));
+      var format =
+        typeof vm._config.format === 'function'
+          ? vm._config.format
+          : d3.format(',.' + decimals + 'f');
+      vm.chart
         .svg()
-        .selectAll('.dbox-label')
-        .data(vm._data, function (d) {
-          return d.y + ':' + d.x;
-        });
-      // AXIS
-      /*cards.enter().append('text')
-        .attr('transform', 'translate(' + (-vm._gridWidth/2) + ', 10)')
-        .attr('dx', function(d){ 
-          return (((vm._config.xCategories.indexOf(String(d.x))) + 1) * vm._gridWidth);
-        })
-        .attr('dy', function(d) {
-          return (vm._config.yCategories.indexOf(String(d.y))) * vm._gridHeight;
-        })
-        .attr('class', 'dbox-label')
-        .text( function(d) { return d.x });
-       cards.enter().append('text')
-        .attr('transform', 'translate(' + (-vm._gridWidth/2) + ', 30)')
-        .attr('dx', function(d){
-          return (((vm._config.xCategories.indexOf(String(d.x))) + 1) * vm._gridWidth)
-        })
-        .attr('dy', function(d) {
-          return (vm._config.yCategories.indexOf(String(d.y))) * vm._gridHeight;
-        })
-        .attr('class', 'dbox-label')
-        .text( function(d) { return d.y });*/
-
-      cards
-        .enter()
-        .append('text')
-        .attr('text-anchor', 'middle')
-        .attr('transform', 'translate(' + (-vm._gridWidth / 2 + 17) + ', 20)')
-        .attr('dx', function (d) {
-          return (
-            (vm._config.xCategories.indexOf(String(d.x)) + 1) * vm._gridWidth
-          );
-        })
-        .attr('dy', function (d) {
-          return vm._config.yCategories.indexOf(String(d.y)) * vm._gridHeight;
-        })
-        .attr('class', 'dbox-label')
-        .text(function (d) {
-          return d.value ? vm.utils.format()(d.value) : '';
-        });
-
-      //COEFFICIENT
-      cards
-        .enter()
-        .append('text')
-        .attr('transform', 'translate(' + -vm._gridWidth / 2 + ', 40)')
-        .attr('dx', function (d) {
-          return (
-            (vm._config.xCategories.indexOf(String(d.x)) + 1) * vm._gridWidth
-          );
-        })
-        .attr('dy', function (d) {
-          return vm._config.yCategories.indexOf(String(d.y)) * vm._gridHeight;
-        })
-        .attr('class', 'dbox-label-coefficient')
-        .text(function (d) {
-          return d.coefficient
-            ? '(' + parseFloat(d.coefficient).toFixed(1) + ')'
-            : '';
+        .selectAll('.grid-cell')
+        .each(function (d) {
+          if (
+            d.value === undefined ||
+            d.value === null ||
+            Number.isNaN(d.value)
+          )
+            return;
+          var box = this.getBBox();
+          if (box.height < 13 || box.width < 18) return;
+          var fill = getComputedStyle(this).fill;
+          var label = d3
+            .select(this.parentNode)
+            .append('text')
+            .attr('class', 'dbox-label dbox-on-mark')
+            .attr('text-anchor', 'middle')
+            .attr('x', box.x + box.width / 2)
+            .attr('y', box.y + box.height / 2)
+            .attr('dy', '0.35em')
+            .attr('font-size', 11)
+            .style('fill', vm.utils.inkOn(fill))
+            .style('font-variant-numeric', 'tabular-nums')
+            .style('pointer-events', 'none')
+            .text(format(d.value));
+          if (label.node().getComputedTextLength() > box.width - 4) {
+            label.remove();
+            return;
+          }
+          // A coefficient, when the data has one, on a second line.
+          if (
+            d.coefficient !== undefined &&
+            d.coefficient !== null &&
+            box.height >= 28
+          ) {
+            label.attr('y', box.y + box.height / 2 - 6);
+            d3.select(this.parentNode)
+              .append('text')
+              .attr('class', 'dbox-label-coefficient dbox-on-mark')
+              .attr('text-anchor', 'middle')
+              .attr('x', box.x + box.width / 2)
+              .attr('y', box.y + box.height / 2 + 7)
+              .attr('dy', '0.35em')
+              .attr('font-size', 10)
+              .style('fill', vm.utils.inkOn(fill))
+              .style('pointer-events', 'none')
+              .text('(' + parseFloat(d.coefficient).toFixed(1) + ')');
+          }
         });
     };
 
@@ -6627,16 +7189,19 @@
       //Call the tip
       vm.chart.svg().call(vm._tip);
 
-      var axesTip = vm.utils.d3.tip().html(function (d) {
-        return '<div class="title-tip">' + d + '</div>';
-      });
+      var axesTip = vm.utils.d3
+        .tip()
+        .attr('class', 'd3-tip title-tip')
+        .html(function (d) {
+          return '<div class="title-tip">' + d + '</div>';
+        });
       vm.chart.svg().call(axesTip);
 
       vm._yLabels = vm.chart
         .svg()
         .append('g')
         .attr('class', 'y axis')
-        .attr('transform', 'translate(17,0)')
+        .attr('transform', 'translate(' + PLOT_OFFSET + ',0)')
         .selectAll('.tick')
         .data(vm._config.yCategories)
         .enter()
@@ -6647,32 +7212,28 @@
         })
         .append('text')
         .attr('text-anchor', 'end')
-        .attr('transform', 'translate(-6,' + vm._gridHeight / 1.5 + ')')
+        .attr('dominant-baseline', 'middle')
+        .attr('font-size', 12)
+        .style(
+          'fill',
+          'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))'
+        )
+        .attr('transform', 'translate(-6,' + vm._gridHeight / 2 + ')')
         .text(function (d) {
           return d;
         });
 
-      vm._yLabels.each(function (d) {
-        var _this = this;
-
-        if (this.getComputedTextLength() > vm._config.size.margin.left * 0.9) {
-          (function () {
-            d3.select(_this)
-              .on('mouseover', axesTip.show)
-              .on('mouseout', axesTip.hide);
-            var i = 1;
-            while (
-              _this.getComputedTextLength() >
-              vm._config.size.margin.left * 0.8
-            ) {
-              d3.select(_this)
-                .text(function (d) {
-                  return d.slice(0, -i) + '...';
-                })
-                .attr('title', d);
-              ++i;
-            }
-          })();
+      // Short rows: label every n-th one. Long names: drop whole words.
+      var everyRow = Math.max(1, Math.ceil(13 / Math.max(vm._gridHeight, 1)));
+      vm._yLabels.each(function (d, i) {
+        if (i % everyRow !== 0) {
+          d3.select(this).style('display', 'none');
+          return;
+        }
+        if (vm.utils.fitWords(this, vm._config.size.margin.left * 0.9)) {
+          d3.select(this)
+            .on('mouseover', axesTip.show)
+            .on('mouseout', axesTip.hide);
         }
       });
 
@@ -6688,8 +7249,12 @@
           })
           .append('text')
           .attr('class', 'axis-title')
-          .attr('font-size', 17)
-          .attr('font-weight', 600)
+          .attr('font-size', 13)
+          .attr('font-weight', 400)
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
           .attr('text-anchor', 'middle')
           .attr(
             'transform',
@@ -6706,7 +7271,7 @@
         .svg()
         .append('g')
         .attr('class', 'x axis')
-        .attr('transform', 'translate(23,0)')
+        .attr('transform', 'translate(' + PLOT_OFFSET + ',0)')
         .selectAll('.tick')
         .data(vm._config.xCategories)
         .enter()
@@ -6723,52 +7288,30 @@
         })
         .append('text')
         .attr('text-anchor', 'middle')
+        .attr('font-size', 12)
+        .style(
+          'fill',
+          'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))'
+        )
         .text(function (d) {
           return d;
         });
 
-      var biggestLabelWidth = d3.max(
-        d3
-          .select('.x.axis')
-          .selectAll('text')
-          .nodes()
-          .map(function (o) {
+      // Labels wider than their column: show every n-th one. Measured on this
+      // chart's own labels (a page-wide '.x.axis' selector measured another).
+      var biggestLabelWidth =
+        d3.max(
+          vm._xLabels.nodes().map(function (o) {
             return o.getComputedTextLength();
           })
-      ); // Biggest label computed text length
-      var xBandWidth = vm._gridWidth;
-      var labelMaxWidth = xBandWidth;
-      if (biggestLabelWidth > xBandWidth) {
-        // Biggest label doesn't fit
-        vm._xLabels.each(function (d) {
-          var _this2 = this;
-
-          d3.select(this)
-            .attr('text-anchor', 'end')
-            .attr('dy', 0)
-            .attr('transform', 'translate(-5,-10)rotate(-90)');
-          // Still doesn't fit!
-          labelMaxWidth = 0.75 * vm._config.size.margin.bottom;
-          if (this.getComputedTextLength() > labelMaxWidth) {
-            (function () {
-              d3.select(_this2)
-                .on('mouseover', axesTip.show)
-                .on('mouseout', axesTip.hide);
-              var i = 1;
-              while (_this2.getComputedTextLength() > labelMaxWidth) {
-                d3.select(_this2)
-                  .text(function (d) {
-                    return d.slice(0, -i) + '...';
-                  })
-                  .attr('title', d);
-                ++i;
-              }
-            })();
-          } else {
-            return d;
-          }
-        });
-      }
+        ) || 0;
+      var everyCol = Math.max(
+        1,
+        Math.ceil((biggestLabelWidth + 6) / Math.max(vm._gridWidth, 1))
+      );
+      vm._xLabels.style('display', function (d, i) {
+        return i % everyCol === 0 ? null : 'none';
+      });
 
       if (vm._config.xAxis && vm._config.xAxis.text) {
         var xAxis = vm.chart.svg().select('.x.axis');
@@ -6781,8 +7324,12 @@
           })
           .append('text')
           .attr('class', 'axis-title')
-          .attr('font-size', 17)
-          .attr('font-weight', 600)
+          .attr('font-size', 13)
+          .attr('font-weight', 400)
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
           .attr('text-anchor', 'middle')
           .attr(
             'transform',
@@ -6798,22 +7345,14 @@
           .text(vm._config.xAxis.text);
       }
 
-      vm._scales.color = d3
-        .scaleQuantile()
-        .domain(
-          vm._data
-            .map(function (d) {
-              return d.value;
-            })
-            .sort()
-        )
-        .range(vm._config.colors);
+      vm._scales.color = Heatmap.buildColorScale();
 
+      var gap = +vm._config.cellGap || 0;
       var cards = vm.chart
         .svg()
         .append('g')
         .attr('class', 'grid-container')
-        .attr('transform', 'translate(17, 0)')
+        .attr('transform', 'translate(' + PLOT_OFFSET + ', 0)')
         .selectAll('.grid-cell')
         .data(vm._data, function (d) {
           return d.y + ':' + d.x;
@@ -6828,16 +7367,18 @@
         .attr('y', function (d) {
           return vm._config.yCategories.indexOf(String(d.y)) * vm._gridHeight;
         })
-        .attr('rx', vm._config.borderRadius || 5)
-        .attr('ry', vm._config.borderRadius || 5)
+        .attr('rx', vm._config.borderRadius || 0)
+        .attr('ry', vm._config.borderRadius || 0)
         .attr('class', 'grid-cell')
-        .attr('stroke', '#fff')
-        .attr('stroke-width', '2px')
+        .style('stroke', gap ? 'var(--dbox-surface, Canvas)' : 'none')
+        .attr('stroke-width', gap || null)
+        .attr('shape-rendering', gap ? null : 'crispEdges')
         .attr('id', function (d) {
           return 'x' + d.x + 'y' + d.y;
         })
-        .attr('width', vm._gridWidth)
-        .attr('height', vm._gridHeight)
+        // Without a gap, a hair of overlap hides antialiasing seams.
+        .attr('width', vm._gridWidth + (gap ? 0 : 0.5))
+        .attr('height', vm._gridHeight + (gap ? 0 : 0.5))
         .on('mouseover', function (d, i) {
           vm._tip.show(d, d3.select(this).node());
           if (vm._config.hasOwnProperty('mouseover')) {
@@ -6859,7 +7400,11 @@
           return vm._scales.color(d.value);
         });
 
-      Heatmap.drawLabels();
+      // Values in the cells only when asked for: the colour and the tooltip
+      // carry them, and a number in every cell is unreadable.
+      if (vm._config.cellLabels) {
+        Heatmap.drawLabels();
+      }
 
       if (vm._config.hasOwnProperty('legendTitle')) {
         Heatmap.drawColorLegend();
@@ -6940,6 +7485,17 @@
       return vm;
     };
 
+    /**
+     * Value labels on each region: off by default. When on, a label that would
+     * sit on another is left out (larger regions first).
+     * @param {boolean} on
+     */
+    Leaflet.labels = function (on) {
+      var vm = this;
+      vm._config.labels = on !== false;
+      return vm;
+    };
+
     Leaflet.colorLegend = function (legendTitle) {
       var vm = this;
       vm._config.legendTitle = legendTitle;
@@ -6963,7 +7519,9 @@
         return +d[vm._config.fill];
       });
 
+      // Round class breaks (0–1,200–2,400…) rather than the data's extremes.
       vm._scales.color.domain(vm._minMax);
+      if (vm._scales.color.nice) vm._scales.color.nice();
 
       var objects = vm._config.map.topojson.objects;
 
@@ -7031,26 +7589,44 @@
         .attr('class', 'legend quantized')
         .attr('transform', 'translate(50,25)');
 
-      // legend background
+      // A translucent panel in the page's surface colour: the key stays
+      // legible where it sits over the map, and the map still shows through.
+      // (On a phone it covers part of the map; a key outside the map needs
+      // room from the host's layout.)
       legend
         .append('rect')
-        .attr('x', -50)
-        .attr('y', -35)
-        .attr('width', 100)
-        .attr('height', vm._config.size.height - 10)
-        .attr('rx', 10)
-        .attr('ry', 10)
         .attr('class', 'legend-background')
-        .attr('fill', 'rgba(255,255,255,0.6)');
+        .attr('x', -50)
+        .attr('y', -25)
+        .attr('width', 118)
+        .attr('height', vm._config.size.height * 0.8 + 40)
+        .attr('rx', 4)
+        .style('fill', 'var(--dbox-surface, Canvas)')
+        .style('opacity', 0.6);
 
-      // legend title
+      // legend title, wrapped to the legend's width
       legend
         .append('text')
-        .attr('x', 0)
+        .attr('x', -45)
         .attr('y', -12)
         .attr('class', 'legend-title')
-        .attr('text-anchor', 'middle')
-        .text(vm._config.legendTitle);
+        .attr('text-anchor', 'start')
+        .attr('font-size', 12)
+        .style('font-weight', 600)
+        .style('fill', 'var(--dbox-text, currentColor)')
+        .text(vm._config.legendTitle)
+        .call(vm.utils.wrap, 110);
+      // A title on two lines pushes the swatches down, never itself up and out.
+      var titleLines = legend.selectAll('.legend-title tspan').size() || 1;
+      var extra = (titleLines - 1) * 13;
+      legend.attr('transform', 'translate(50,' + (25 + extra) + ')');
+      legend
+        .select('.legend-title')
+        .attr('transform', 'translate(0,' + -extra + ')');
+      legend
+        .select('.legend-background')
+        .attr('y', -25 - extra)
+        .attr('height', vm._config.size.height * 0.8 + 40 + extra);
 
       var quantiles = legend
         .selectAll('.quantile')
@@ -7079,11 +7655,18 @@
         .attr('x', 17)
         .attr('y', 5)
         .attr('class', 'top-label')
-        .attr('text-anchor', 'left')
+        .attr('text-anchor', 'start')
+        .attr('font-size', 11)
+        .style('font-variant-numeric', 'tabular-nums')
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
         .text(function (d) {
           var max = vm._scales.color.invertExtent(d)[1];
-          if (vm._config.legendTitle === 'Porcentaje' && max > 100) {
-            max = 100;
+          // A host's cap on the top class (e.g. 100 for percentages).
+          if (vm._config.map.max !== undefined && max > vm._config.map.max) {
+            max = vm._config.map.max;
           }
           if (vm._config.map.formatLegend) {
             return vm._config.map.formatLegend(max);
@@ -7098,7 +7681,13 @@
         .attr('x', 17)
         .attr('y', vm._config.size.height / 5 - 11)
         .attr('class', 'bottom-label')
-        .attr('text-anchor', 'left')
+        .attr('text-anchor', 'start')
+        .attr('font-size', 11)
+        .style('font-variant-numeric', 'tabular-nums')
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
         .text(function (d, i) {
           if (i === 0) {
             var min = vm._scales.color.invertExtent(d)[0];
@@ -7179,16 +7768,28 @@
         maxBoundsViscosity: 1.0,
       });
 
-      var mapTiles = L.tileLayer(
-        'http://b.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
-        {
-          attribution:
-            '&copy; <a href="http://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        }
-      );
+      // Leaflet's stylesheet gives the map Helvetica; take the page's font.
+      vm._map.getContainer().style.fontFamily = 'inherit';
+      vm.utils.ensureSurface(vm._map.getContainer(), vm._map.getContainer());
+
+      // Basemap: map.tiles is a tile URL template, or false for none. The
+      // default is the same OpenStreetMap France style as before, over https
+      // so it also loads on https pages.
+      var tiles = vm._config.map.tiles;
+      if (tiles !== false) {
+        L.tileLayer(
+          typeof tiles === 'string'
+            ? tiles
+            : 'https://{s}.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png',
+          {
+            attribution:
+              vm._config.map.tilesAttribution ||
+              '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+          }
+        ).addTo(vm._map);
+      }
       var topoLayer = new L.TopoJSON();
 
-      mapTiles.addTo(vm._map);
       addTopoData(vm._topojson);
 
       // vm._map.on('zoomend', function() {
@@ -7204,6 +7805,7 @@
         topoLayer.addData(topoData);
         topoLayer.addTo(vm._map);
         topoLayer.eachLayer(handleLayer);
+        if (vm._config.labels) vm.drawLabels(topoLayer);
       }
 
       var tip = vm.utils.d3.tip().html(
@@ -7212,7 +7814,7 @@
           : function (d) {
               var html =
                 '<div class="d3-tip" style="z-index: 99999;"><span>' +
-                (d.feature.properties.NOM_ENT || d.feature.properties.NOM_MUN) +
+                regionName(d.feature.properties) +
                 '</span><br/><span>' +
                 vm.utils.format()(d.feature.properties[vm._config.fill]) +
                 '</span></div>';
@@ -7222,6 +7824,19 @@
       d3.select('#' + vm._config.bindTo)
         .select('svg.leaflet-zoom-animated')
         .call(tip);
+
+      function regionName(props) {
+        if (typeof vm._config.map.name === 'function')
+          return vm._config.map.name(props);
+        return (
+          props.NOM_ENT ||
+          props.NOM_MUN ||
+          props.name ||
+          props.state_name ||
+          props.NAME ||
+          ''
+        );
+      }
 
       /**
        * Set each layer
@@ -7239,12 +7854,10 @@
           layer.setStyle({
             fillColor: fillColor,
             fillOpacity: vm._config.opacity || 0.7,
-            color: '#555',
             weight: 1,
-            opacity: 0.5,
+            opacity: 1,
           });
-
-          vm.drawLabel(layer);
+          d3.select(layer._path).style('stroke', 'var(--dbox-surface, Canvas)');
 
           layer.on({
             mouseover: function mouseover() {
@@ -7278,33 +7891,78 @@
     };
 
     /**
-     * Add labels for each path (layer) to display value
+     * Value labels, larger regions first; a label that would overlap one
+     * already placed is left out (the tooltip still has it).
+     * @param {L.Layer} group the regions
      */
-    Leaflet.drawLabel = function (layer) {
+    Leaflet.drawLabels = function (group) {
+      var vm = this;
+      var layers = [];
+      group.eachLayer(function (layer) {
+        if (
+          layer._path &&
+          layer.feature.properties[vm._config.fill] !== undefined
+        ) {
+          var box = layer._path.getBBox();
+          layers.push({ layer: layer, box: box, area: box.width * box.height });
+        }
+      });
+      layers.sort(function (a, b) {
+        return b.area - a.area;
+      });
+      var placed = [];
+      layers.forEach(function (item) {
+        var node = vm.drawLabel(item.layer, item.box);
+        if (!node) return;
+        var r = node.getBBox();
+        var hit = placed.some(function (p) {
+          return (
+            r.x < p.x + p.width + 2 &&
+            r.x + r.width + 2 > p.x &&
+            r.y < p.y + p.height &&
+            r.y + r.height > p.y
+          );
+        });
+        if (hit) {
+          node.remove();
+        } else {
+          placed.push(r);
+        }
+      });
+      return vm;
+    };
+
+    /**
+     * One region's value label, with a halo in the page's surface colour so it
+     * reads on any fill.
+     * @returns {SVGTextElement|null}
+     */
+    Leaflet.drawLabel = function (layer, bbox) {
       var vm = this;
       var props = layer.feature.properties;
-      var path = d3.select(layer._path).node();
-      var bbox = path.getBBox();
+      bbox = bbox || layer._path.getBBox();
       var svg = d3
         .select('#' + vm._config.bindTo)
         .select('svg.leaflet-zoom-animated');
-
-      if (props[vm._config.fill] !== undefined) {
-        svg
-          .append('text')
-          .attr('class', 'dbox-label')
-          .attr('x', bbox.x + bbox.width / 2)
-          .attr('y', bbox.y + d3.min([bbox.height / 2, 30]))
-          .attr('text-anchor', 'middle')
-          .text(
-            (props[vm._config.poly_name]
-              ? props[vm._config.poly_name] + ': '
-              : '') +
-              '\n          ' +
-              vm.utils.format()(props[vm._config.fill])
-          );
-      }
-      return vm;
+      if (props[vm._config.fill] === undefined) return null;
+      return svg
+        .append('text')
+        .attr('class', 'dbox-label')
+        .attr('x', bbox.x + bbox.width / 2)
+        .attr('y', bbox.y + d3.min([bbox.height / 2, 30]))
+        .attr('text-anchor', 'middle')
+        .attr('font-size', 11)
+        .style('fill', 'var(--dbox-text, currentColor)')
+        .style('stroke', 'var(--dbox-surface, Canvas)')
+        .style('stroke-width', 3)
+        .style('paint-order', 'stroke')
+        .style('pointer-events', 'none')
+        .text(
+          (props[vm._config.poly_name]
+            ? props[vm._config.poly_name] + ': '
+            : '') + vm.utils.format()(props[vm._config.fill])
+        )
+        .node();
     };
 
     Leaflet.init(config);
@@ -8777,6 +9435,16 @@
       return vm;
     };
 
+    /**
+     * Draw a label beside every dot (off by default).
+     * @param {boolean} on
+     */
+    Scatter.labels = function (on) {
+      var vm = this;
+      vm._config.pointLabels = !!on;
+      return vm;
+    };
+
     Scatter.tip = function (tip) {
       var vm = this;
       vm._config.tip = tip;
@@ -8897,6 +9565,7 @@
           type: vm._config.xAxis.scale,
           range: [0, vm.chart.width],
           minZero: vm._config.xAxis.minZero ? vm._config.xAxis.minZero : false,
+          include: vm._config.xAxis.include,
         };
         vm._scales.x = vm.utils.generateScale(vm._data, config);
 
@@ -8905,6 +9574,7 @@
           type: vm._config.yAxis.scale,
           range: [vm.chart.height, 0],
           minZero: vm._config.yAxis.minZero ? vm._config.yAxis.minZero : false,
+          include: vm._config.yAxis.include,
         };
         vm._scales.y = vm.utils.generateScale(vm._data, config);
       }
@@ -9111,10 +9781,15 @@
               ? vm._scales.color(d.color)
               : d.color;
           })
-          .style(
+          // An attribute, not an inline style: a host's class rule (a muted
+          // or emphasised mark) must be able to override it.
+          .attr(
             'opacity',
             vm._config.opacity !== undefined ? vm._config.opacity : 1
           )
+          // A ring in the page's surface colour keeps overlapping dots apart.
+          .style('stroke', 'var(--dbox-surface, Canvas)')
+          .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (vm._config.events.mouseover) {
               vm._config.events.mouseover.call(vm, d, i);
@@ -9186,10 +9861,15 @@
               ? vm._scales.color(d.color)
               : d.color;
           })
-          .style(
+          // An attribute, not an inline style: a host's class rule (a muted
+          // or emphasised mark) must be able to override it.
+          .attr(
             'opacity',
             vm._config.opacity !== undefined ? vm._config.opacity : 1
           )
+          // A ring in the page's surface colour keeps overlapping dots apart.
+          .style('stroke', 'var(--dbox-surface, Canvas)')
+          .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (vm._config.events.mouseover) {
               vm._config.events.mouseover.call(vm, d, i);
@@ -9228,7 +9908,10 @@
           .style('stroke', 'rgb(251, 196, 58)');
       }
 
-      Scatter.drawLabels();
+      // Name labels only when asked for: next to every dot they pile up.
+      if (vm._config.pointLabels) {
+        Scatter.drawLabels();
+      }
 
       return vm;
     };
@@ -9473,6 +10156,14 @@
           minZero: true,
         };
         vm._scales.x = vm.utils.generateScale(vm._data, config);
+        // The columns fill the width: the domain ends at the real total, not
+        // at a rounded-up tick (which left an empty strip on the right).
+        vm._scales.x.domain([
+          0,
+          d3.max(vm._data, function (d) {
+            return +d.x1;
+          }) || 1,
+        ]);
 
         config = {
           column: vm._config.value,
@@ -9496,6 +10187,14 @@
           minZero: true,
         };
         vm._scales.x = vm.utils.generateScale(vm._data, config);
+        // The columns fill the width: the domain ends at the real total, not
+        // at a rounded-up tick (which left an empty strip on the right).
+        vm._scales.x.domain([
+          0,
+          d3.max(vm._data, function (d) {
+            return +d.x1;
+          }) || 1,
+        ]);
 
         /* Generate y scale */
         config = {
@@ -9505,6 +10204,20 @@
           minZero: true,
         };
         vm._scales.y = d3.scaleLinear().range(config.range).domain([0, 1]);
+
+        // The x scale is a running total, meaningless to a reader: categories
+        // are labelled under their columns instead. The y axis reads as shares.
+        // A host's own tick settings win.
+        vm._config.xAxis = vm._config.xAxis || {};
+        vm._config.xAxis.ticks = Object.assign(
+          { values: [] },
+          vm._config.xAxis.ticks
+        );
+        vm._config.yAxis = vm._config.yAxis || {};
+        vm._config.yAxis.ticks = Object.assign(
+          { format: d3.format('.0%') },
+          vm._config.yAxis.ticks
+        );
       }
 
       //Stack bars on the yAxis
@@ -9540,45 +10253,103 @@
       return vm;
     };
 
+    /**
+     * Label each segment with its share of the column ("41%"), only where the
+     * label fits inside the segment.
+     */
     Spineplot.drawLabels = function () {
       var vm = this;
-      var groups = vm.chart.svg().selectAll('.division');
-      groups.each(function (dat) {
-        var el = this;
-        dat.stackValues.forEach(function (sv) {
-          var rectW = vm._scales.x(sv[0].data[vm._config.value]);
-          var rectH =
-            vm._scales.y(sv[0][0] / sv[0].data.totalCollapse) -
-            vm._scales.y(sv[0][1] / sv[0].data.totalCollapse);
-          if (rectH > 25 && rectW > 112) {
-            d3.select(el)
+      var format = d3.format('.0%');
+      vm.chart
+        .svg()
+        .selectAll('.division')
+        .each(function (dat) {
+          var group = d3.select(this);
+          dat.stackValues.forEach(function (sv) {
+            var d = sv[0];
+            var total = d.data.totalCollapse;
+            if (!total) return;
+            var x0 = vm._scales.x(d.data.x0);
+            var w = vm._scales.x(d.data[vm._config.value]);
+            var yTop = vm._scales.y(d[1] / total);
+            var h = vm._scales.y(d[0] / total) - yTop;
+            if (h < 18 || w < 32) return;
+            var label = group
               .append('text')
-              .attr('class', 'dbox-label')
+              .attr('class', 'dbox-label dbox-on-mark')
               .attr('text-anchor', 'middle')
-              .attr('transform', function () {
-                return (
-                  'translate(' +
-                  (vm._scales.x(sv[0].data.x0) + rectW / 2) +
-                  ',' +
-                  (sv[0][1]
-                    ? vm._scales.y(sv[0][1] / sv[0].data.totalCollapse) + 20
-                    : vm._scales.y(0) + 20) +
-                  ')'
-                );
-              })
-              .text(function () {
-                return (
-                  'X: ' +
-                  vm.utils.format(vm._config.xAxis)(
-                    sv[0].data[vm._config.value]
-                  ) +
-                  ', Y: ' +
-                  vm.utils.format(vm._config.yAxis)(sv[0].data[sv.key])
-                );
-              });
-          }
+              .attr('x', x0 + w / 2)
+              .attr('y', yTop + h / 2)
+              .attr('dy', '0.35em')
+              .attr('font-size', 12)
+              .style('fill', vm.utils.inkOn(vm._scales.color(sv.key)))
+              .style('pointer-events', 'none')
+              .text(format((d[1] - d[0]) / total));
+            if (label.node().getComputedTextLength() > w - 6) label.remove();
+          });
         });
+    };
+
+    /**
+     * Category labels under columns of different widths: each wraps to its
+     * column (two lines at most, whole words), then labels that would collide
+     * are thinned, widest columns first. A thinned category is still named in
+     * its tooltip. Never turned sideways, never cut mid-word.
+     * @param {d3.Selection} labels the text nodes, data = rows with x0, x1
+     * @param {object} tip tooltip for labels that had to be shortened
+     */
+    Spineplot._fitCategoryLabels = function (labels, tip) {
+      var vm = this;
+      var colWidth = function colWidth(d) {
+        return vm._scales.x(d.x1) - vm._scales.x(d.x0);
+      };
+      labels
+        .attr('font-size', 12)
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        );
+      labels.each(function (d) {
+        d3.select(this).call(vm.utils.wrap, Math.max(colWidth(d) - 4, 56), tip);
       });
+      var kept = [];
+      labels
+        .nodes()
+        .map(function (node) {
+          return { node: node, width: colWidth(d3.select(node).datum()) };
+        })
+        .sort(function (a, b) {
+          return b.width - a.width;
+        })
+        .forEach(function (item) {
+          var collides = function collides(r) {
+            return kept.some(function (k) {
+              return (
+                r.left < k.right + 4 &&
+                r.right + 4 > k.left &&
+                r.top < k.bottom &&
+                r.bottom > k.top
+              );
+            });
+          };
+          var r = item.node.getBoundingClientRect();
+          if (collides(r)) {
+            // One row lower, below the other names, before giving up on it.
+            // SVG units, so it holds when the SVG is scaled.
+            d3.select(item.node).attr(
+              'transform',
+              'translate(0,' + Math.ceil(item.node.getBBox().height + 2) + ')'
+            );
+            r = item.node.getBoundingClientRect();
+            if (collides(r)) {
+              d3.select(item.node)
+                .attr('transform', null)
+                .style('display', 'none');
+              return;
+            }
+          }
+          kept.push(r);
+        });
     };
 
     Spineplot.draw = function () {
@@ -9593,17 +10364,13 @@
 
       var axesTip = vm.utils.d3
         .tip()
-        .attr('class', 'title-tip')
+        .attr('class', 'd3-tip title-tip')
         .html(function (d) {
           return d[vm._config.category];
         });
       vm.chart.svg().call(axesTip);
 
       if (vm._config.orientation === 'horizontal') {
-        /**
-         * x axis tick labels
-         */
-        var posX = [];
         vm._xLabels = vm.chart
           .svg()
           .append('g')
@@ -9616,7 +10383,6 @@
           .attr('class', 'tick')
           .attr('transform', function (d) {
             var x = vm._scales.x(d.x0) + vm._scales.x(d.x1 - d.x0) / 2;
-            posX.push(x);
             return 'translate(' + x + ', 8)';
           })
           .append('text')
@@ -9625,64 +10391,7 @@
             return d[vm._config.category];
           });
 
-        var labelMaxWidth = d3.min(vm._data, function (d) {
-          return (vm._scales.x(d.x1) - vm._scales.x(d.x0)) * 0.9;
-        });
-        var largestLabelWidth = d3.max(vm._xLabels.nodes(), function (node) {
-          return node.getComputedTextLength();
-        });
-
-        vm._xLabels.each(function (d, index, el) {
-          var _this = this;
-
-          //const currentWidth = this.getComputedTextLength();
-          //let labelMaxWidth = (vm._scales.x(d.x1) - vm._scales.x(d.x0)) * 0.9;
-          if (largestLabelWidth < labelMaxWidth * 2) {
-            d3.select(this).call(vm.utils.wrap, labelMaxWidth, axesTip);
-          } else {
-            d3.select(this)
-              .attr('text-anchor', 'end')
-              .attr('dy', 0)
-              .attr('transform', 'translate(3,-8)rotate(-90)');
-            var newLabelMaxWidth = vm._config.size.margin.bottom * 0.9;
-            if (this.getComputedTextLength() > newLabelMaxWidth) {
-              (function () {
-                d3.select(_this)
-                  .on('mouseover', axesTip.show)
-                  .on('mouseout', axesTip.hide);
-                var i = 1;
-                while (_this.getComputedTextLength() > newLabelMaxWidth) {
-                  d3.select(_this)
-                    .text(function (d) {
-                      return (d[vm._config.category] + '').slice(0, -i) + '...';
-                    })
-                    .attr('title', d);
-                  ++i;
-                }
-              })();
-            }
-          }
-
-          var textSize = window
-            .getComputedStyle(this, null)
-            .getPropertyValue('font-size');
-          var numSize = Number(textSize.replace(/\D/g, ''));
-
-          if (index !== 0 && index !== vm._data.length - 1) {
-            var diffPos1 = posX[index] - posX[index - 1];
-            var diffPos2 = posX[index + 1] - posX[index];
-
-            var lessThanPrev = d.value < vm._data[index - 1].value;
-            var lessThanPost = d.value < vm._data[index + 1].value;
-
-            if (diffPos1 < numSize - 2 || diffPos2 < numSize - 2) {
-              if (lessThanPrev || lessThanPost) {
-                d3.select(this).remove();
-              }
-            }
-          }
-        });
-
+        vm._fitCategoryLabels(vm._xLabels, axesTip);
         vm.chart
           .svg()
           .selectAll('.bar')
@@ -9710,9 +10419,8 @@
               ? vm._scales.color(d[vm._config.fill])
               : vm._getQuantileColor(d[vm._config.fill], 'default');
           })
-          .attr('stroke', 'white')
+          .style('stroke', 'var(--dbox-surface, Canvas)')
           .attr('stroke-width', 1)
-          .style('opacity', 0.9)
           .on('mouseover', function (d, i) {
             if (
               vm._config.hasOwnProperty('quantiles') &&
@@ -9788,7 +10496,7 @@
 
       var axesTip = vm.utils.d3
         .tip()
-        .attr('class', 'title-tip')
+        .attr('class', 'd3-tip title-tip')
         .html(function (d) {
           return d[vm._config.category];
         });
@@ -9817,44 +10525,7 @@
           return d[vm._config.category];
         });
 
-      var labelMaxWidth = d3.min(vm._data, function (d) {
-        return (vm._scales.x(d.x1) - vm._scales.x(d.x0)) * 0.9;
-      });
-      var largestLabelWidth = d3.max(vm._xLabels.nodes(), function (node) {
-        return node.getComputedTextLength();
-      });
-
-      vm._xLabels.each(function (d) {
-        var _this2 = this;
-
-        //const currentWidth = this.getComputedTextLength();
-        //let labelMaxWidth = (vm._scales.x(d.x1) - vm._scales.x(d.x0)) * 0.9;
-        if (largestLabelWidth < labelMaxWidth * 2) {
-          d3.select(this).call(vm.utils.wrap, labelMaxWidth, axesTip);
-        } else {
-          d3.select(this)
-            .attr('text-anchor', 'end')
-            .attr('dy', 0)
-            .attr('transform', 'translate(3,-8)rotate(-90)');
-          var newLabelMaxWidth = vm._config.size.margin.bottom * 0.9;
-          if (this.getComputedTextLength() > newLabelMaxWidth) {
-            (function () {
-              d3.select(_this2)
-                .on('mouseover', axesTip.show)
-                .on('mouseout', axesTip.hide);
-              var i = 1;
-              while (_this2.getComputedTextLength() > newLabelMaxWidth) {
-                d3.select(_this2)
-                  .text(function (d) {
-                    return (d[vm._config.category] + '').slice(0, -i) + '...';
-                  })
-                  .attr('title', d);
-                ++i;
-              }
-            })();
-          }
-        }
-      });
+      vm._fitCategoryLabels(vm._xLabels, axesTip);
 
       var groups = vm.chart
         .svg()
@@ -9889,8 +10560,14 @@
             vm._scales.y(d[0][1] / d[0].data.totalCollapse);
           return h;
         })
-        .attr('stroke', 'white')
-        .attr('stroke-width', 1)
+        .style('stroke', 'var(--dbox-surface, Canvas)')
+        // A hairline between segments, except on slivers it would erase.
+        .attr('stroke-width', function (d) {
+          var h =
+            vm._scales.y(d[0][0] / d[0].data.totalCollapse) -
+            vm._scales.y(d[0][1] / d[0].data.totalCollapse);
+          return h >= 3 ? 1 : 0;
+        })
         .attr('fill', function (d) {
           return vm._scales.color(d[vm._config.fill]);
         })
@@ -10236,13 +10913,14 @@
                   var html = '<div> <strong>';
                 }
                 html +=
-                  "<strong style='color:" +
+                  "<span style='display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;background:" +
                   scaleColor +
-                  "'>" +
+                  "'></span>" +
+                  "<strong style='font-weight:600'>" +
                   d.name +
-                  ': </strong>';
+                  '</strong> ';
                 html += d.y
-                  ? '<span >' +
+                  ? "<span style='font-variant-numeric:tabular-nums'>" +
                     (Number.isNaN(+d.y)
                       ? d.y
                       : vm.utils.format(vm._config.yAxis)(d.y)) +
@@ -10302,6 +10980,30 @@
         //Using a preconfigured d3.scale
         vm._scales.color = colors;
       }
+      return vm;
+    };
+
+    /**
+     * Draw a marker on every point (true) or only on the point under the
+     * pointer or keyboard focus (false, the default). The markers stay in the
+     * document either way: they are the hover and focus targets.
+     * @param {boolean} on
+     */
+    Timeline.markers = function (on) {
+      var vm = this;
+      vm._config.markers = !!on;
+      return vm;
+    };
+
+    /**
+     * Value labels: 'none' (default), 'last' (one label at the end of each
+     * line, with the line's name when there is more than one) or 'all'.
+     * @param {string|boolean} mode - true is 'all', false is 'none'
+     */
+    Timeline.labels = function (mode) {
+      var vm = this;
+      vm._config.valueLabels =
+        mode === true ? 'all' : mode === false ? 'none' : mode;
       return vm;
     };
 
@@ -10414,6 +11116,19 @@
         }),
       ];
 
+      // Values the axis must reach besides the data (see generateScale).
+      var include = (vm._config.yAxis.include || [])
+        .map(Number)
+        .filter(function (v) {
+          return isFinite(v);
+        });
+      if (include.length) {
+        vm._yMinMax = [
+          d3.min([vm._yMinMax[0]].concat(include)),
+          d3.max([vm._yMinMax[1]].concat(include)),
+        ];
+      }
+
       config = {
         column: vm._config.x,
         type: vm._config.xAxis.scale,
@@ -10463,42 +11178,135 @@
     Timeline.drawLabels = function () {
       var vm = this;
       var chartW = vm.chart.width;
+      var mode = vm._config.valueLabels || 'none';
+      if (mode === 'none') return;
 
-      vm.chart
-        .svg()
-        .selectAll('.dots')
-        .each(function (dat) {
-          var el = this;
-          dat.values.forEach(function (c, index) {
-            d3.select(el)
-              .append('text')
-              .attr('class', 'dbox-label')
-              .attr('text-anchor', 'start')
-              .attr('transform', function (d) {
-                if (vm._scales.x(d.values[index].x) >= chartW) {
-                  d3.select(this).attr('text-anchor', 'end');
-                  return (
-                    'translate (' +
-                    (vm._scales.x(d.values[index].x) - 10) +
-                    ',' +
-                    (vm._scales.y(d.values[index].y) + 4) +
-                    ')'
-                  );
-                }
-                d3.select(this).attr('text-anchor', 'start');
-                return (
-                  'translate (' +
-                  (vm._scales.x(d.values[index].x) + 10) +
-                  ',' +
-                  (vm._scales.y(d.values[index].y) + 4) +
-                  ')'
-                );
-              })
-              .text(function () {
-                return c.y ? vm.utils.format(vm._config.yAxis, true)(c.y) : '';
-              });
+      var fmt = function fmt(v) {
+        return vm.utils.format(vm._config.yAxis, true)(v);
+      };
+      var label = function label(parent) {
+        return parent
+          .append('text')
+          .attr('class', 'dbox-label')
+          .attr('font-size', 12)
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
+          .style('font-variant-numeric', 'tabular-nums');
+      };
+
+      if (mode === 'all') {
+        // Every value the author asked for, but never one on top of another:
+        // each line's last, highest and lowest points are placed first, then
+        // the rest in order, and a label that would touch one already placed
+        // is left out (the tooltip still has it).
+        var placed = [];
+        var candidates = [];
+        vm.chart
+          .svg()
+          .selectAll('.dots')
+          .each(function (dat) {
+            var el = d3.select(this);
+            var vals = dat.values.filter(function (c) {
+              return c.y || c.y === 0;
+            });
+            if (!vals.length) return;
+            var hi = d3.max(vals, function (c) {
+              return +c.y;
+            });
+            var lo = d3.min(vals, function (c) {
+              return +c.y;
+            });
+            vals.forEach(function (c, i) {
+              var rank =
+                i === vals.length - 1 ? 0 : +c.y === hi || +c.y === lo ? 1 : 2;
+              candidates.push({ el: el, c: c, rank: rank, order: i });
+            });
           });
+        candidates.sort(function (a, b) {
+          return a.rank - b.rank || a.order - b.order;
         });
+        candidates.forEach(function (k) {
+          var x = vm._scales.x(k.c.x);
+          var end = x + 8 >= chartW;
+          var t = label(k.el)
+            .attr('text-anchor', end ? 'end' : 'start')
+            .attr('x', end ? x - 8 : x + 8)
+            .attr('y', vm._scales.y(k.c.y) - 6)
+            // A halo in the page's surface colour where a value crosses a line.
+            .style('stroke', 'var(--dbox-surface, Canvas)')
+            .style('stroke-width', 3)
+            .style('paint-order', 'stroke')
+            .text(fmt(k.c.y));
+          var b = t.node().getBBox();
+          var hit = placed.some(function (p) {
+            return (
+              b.x < p.x + p.width + 2 &&
+              b.x + b.width + 2 > p.x &&
+              b.y < p.y + p.height &&
+              b.y + b.height > p.y
+            );
+          });
+          if (hit) {
+            t.remove();
+          } else {
+            placed.push(b);
+          }
+        });
+        return;
+      }
+
+      // 'last': one label per line, at its last point, pushed apart when two
+      // would overlap.
+      // A series with no values (a host's legend filter can leave one) gets no
+      // label, and doesn't stop the others.
+      var drawn = vm._lines.filter(function (line) {
+        return line.values && line.values.length > 0;
+      });
+      var many = drawn.length > 1;
+      var ends = drawn
+        .map(function (line) {
+          var last = line.values[line.values.length - 1];
+          return {
+            line: line,
+            x: vm._scales.x(last.x),
+            y: vm._scales.y(last.y),
+            text: (many ? line.name + ' ' : '') + fmt(last.y),
+          };
+        })
+        .sort(function (a, b) {
+          return a.y - b.y;
+        });
+      for (var i = 1; i < ends.length; i++) {
+        if (ends[i].y - ends[i - 1].y < 15) ends[i].y = ends[i - 1].y + 15;
+      }
+      var g = vm.chart.svg().append('g').attr('class', 'dbox-end-labels');
+      ends.forEach(function (e) {
+        // Its own class: these name the lines, and hosts that hide value
+        // labels (.dbox-label) must not hide them too.
+        var t = label(g)
+          .attr('class', 'dbox-end-label')
+          .attr('x', e.x + 8)
+          .attr('y', e.y)
+          .attr('dy', '0.35em')
+          .attr('text-anchor', 'start')
+          .style('fill', 'var(--dbox-text, currentColor)')
+          .text(e.text);
+        // No room in the right margin (a phone, say): just inside the last
+        // point, above the line, with a halo so it reads over the plot.
+        if (
+          e.x + 8 + t.node().getComputedTextLength() >
+          chartW + vm._config.size.margin.right
+        ) {
+          t.attr('x', e.x - 4)
+            .attr('y', e.y - 10)
+            .attr('text-anchor', 'end')
+            .style('stroke', 'var(--dbox-surface, Canvas)')
+            .style('stroke-width', 3)
+            .style('paint-order', 'stroke');
+        }
+      });
     };
 
     Timeline.draw = function () {
@@ -10531,10 +11339,12 @@
             ? vm._scales.color(d.name)
             : vm._getQuantileColor(d.name, 'default');
         })
-        .attr('stroke-width', 4)
+        .attr('stroke-width', 2)
+        .attr('stroke-linejoin', 'round')
+        .attr('stroke-linecap', 'round')
         .attr('fill', 'none');
 
-      /**By default it draws dots on data points with 4px radius*/
+      /** A dot on every point: drawn only with markers(true), but always there as the hover and focus target. */
       var dots = vm.chart
         .svg()
         .selectAll('.dots')
@@ -10559,24 +11369,26 @@
           return vm._scales.y(d.y);
         })
         .attr('r', 4)
-        .style('stroke', function (d) {
+        .attr('fill', function (d) {
           return vm._scales.color !== false
             ? vm._scales.color(d.name)
             : vm._getQuantileColor(d.name, 'default');
         })
-        .style('stroke-width', 2)
-        .style('fill', '#fff')
-        .style('fill-opacity', 0.5)
+        .style('stroke', 'var(--dbox-surface, Canvas)')
+        .attr('stroke-width', 2)
+        .attr('opacity', vm._config.markers ? 1 : 0)
         .on('mouseover', function (d, i) {
           if (vm._config.mouseover) {
             //vm._config.mouseover.call(vm, d, i);
           }
+          if (!vm._config.markers) d3.select(this).attr('opacity', 1);
           vm._tip.show(d, d3.select(this).node());
         })
         .on('mouseout', function (d, i) {
           if (vm._config.mouseout) {
             //vm._config.mouseout.call(this, d, i);
           }
+          if (!vm._config.markers) d3.select(this).attr('opacity', 0);
           vm._tip.hide(d, d3.select(this).node());
         });
 

@@ -47,3 +47,7 @@ rollup.config.dev.js
 tmp/
 temp/
 .DS_Store
+
+# Playwright
+test-results/
+playwright-report/

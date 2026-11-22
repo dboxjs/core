@@ -9,8 +9,10 @@
     "eslint": "eslint -c .eslintrc lib test",
     "build": "rollup -c rollup.config.js; uglifyjs ./dist/dbox.js -c -m -o ./dist/dbox.min.js",
     "dev": "rollup -c rollup.config.dev.js -w",
-    "pretest": "npm run build",
-    "docs": "jsdoc -c jsdocs.config.json"
+    "docs": "jsdoc -c jsdocs.config.json",
+    "test": "playwright test",
+    "test:update": "playwright test --update-snapshots",
+    "gallery": "node test/visual/serve.cjs"
   },
   "repository": {
     "type": "git",
@@ -57,6 +59,7 @@
     "@dboxjs/spineplot": "0",
     "@dboxjs/timeline": "0",
     "@dboxjs/treemap": "0",
+    "@playwright/test": "^1.63.0",
     "babel": "^6.23.0",
     "babel-eslint": "^7.1.1",
     "babel-plugin-external-helpers": "^6.22.0",
@@ -67,7 +70,6 @@
     "istanbul": "^0.4.5",
     "jsdoc": "^3.6.3",
     "mocha": "^5.1.1",
-    "mocha-phantomjs": "^4.1.0",
     "redux": "^4.0.1",
     "rollup": "^0.57.1",
     "rollup-plugin-babel": "^3.0.7",
