@@ -350,6 +350,29 @@
       return onWhite >= onDark ? '#ffffff' : '#1a1a19';
     };
 
+    /**
+     * The page's surface colour, for halos, rings and hairlines between marks.
+     * A host may set --dbox-surface; when it hasn't, dbox reads the first
+     * opaque background behind the chart and sets the variable on the chart's
+     * container, so a dark page with no tokens doesn't get white rings.
+     * @param {Element} node the chart's container
+     */
+    Helper.utils.ensureSurface = function (node) {
+      if (!node || !node.style || typeof getComputedStyle !== 'function')
+        return;
+      if (getComputedStyle(node).getPropertyValue('--dbox-surface').trim())
+        return;
+      var bg = null;
+      for (var n = node; n && n.nodeType === 1; n = n.parentElement) {
+        var c = d3.color(getComputedStyle(n).backgroundColor);
+        if (c && c.opacity > 0.99) {
+          bg = c.toString();
+          break;
+        }
+      }
+      node.style.setProperty('--dbox-surface', bg || 'Canvas');
+    };
+
     Helper.utils.fitWords = function (node, width) {
       var full = node.textContent;
       if (node.getComputedTextLength() <= width) return false;
@@ -725,7 +748,7 @@
     textSecondary:
       'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))',
     textMuted:
-      'var(--dbox-text-muted, color-mix(in srgb, currentColor 56%, transparent))',
+      'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))',
     axis: 'var(--dbox-axis, color-mix(in srgb, currentColor 30%, transparent))',
     grid: 'var(--dbox-grid, color-mix(in srgb, currentColor 11%, transparent))',
     surface: 'var(--dbox-surface, Canvas)',
@@ -1437,6 +1460,9 @@
       // Remove any previous svg
       d3.select(vm._config.bindTo).select('svg').remove();
       d3.select(vm._config.bindTo).html('');
+
+      // Halos, rings and hairlines are drawn in the page's surface colour.
+      vm.helper.utils.ensureSurface(d3.select(vm._config.bindTo).node());
 
       // Add the css template class
       if (vm._config.template) {
@@ -3453,7 +3479,10 @@
         .svg()
         .selectAll('.dbox-label')
         .attr('font-size', 12)
-        .style('fill', 'var(--dbox-text-secondary, currentColor)')
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
         .style('font-variant-numeric', 'tabular-nums');
       // Columns: when a value is wider than its column, the labels would run
       // into each other, so none is drawn; the axis and tooltip carry them.
@@ -4031,7 +4060,7 @@
         .enter()
         .append('rect')
         // A hairline in the page's surface colour between stacked segments.
-        .style('stroke', 'var(--dbox-surface, #fff)')
+        .style('stroke', 'var(--dbox-surface, Canvas)')
         .attr('stroke-width', 1)
         .attr('y', function (d) {
           return vm._scales.y(d[1]);
@@ -4125,7 +4154,7 @@
         })
         .enter()
         .append('rect')
-        .style('stroke', 'var(--dbox-surface, #fff)')
+        .style('stroke', 'var(--dbox-surface, Canvas)')
         .attr('stroke-width', 1)
         .attr('y', function (d) {
           return vm._scales.y(d.data[vm._config.y]);
@@ -6871,7 +6900,10 @@
           .attr('x', 0)
           .attr('y', 10)
           .attr('font-size', 12)
-          .style('fill', 'var(--dbox-text-secondary, currentColor)')
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
           .text(vm._config.legendTitle);
         vm.utils.wrap(title, LEGEND_WIDTH - 8);
         top = 8 + Math.max(1, title.selectAll('tspan').size()) * 14;
@@ -6929,7 +6961,10 @@
           .attr('y', l.y)
           .attr('dy', '0.35em')
           .attr('font-size', 12)
-          .style('fill', 'var(--dbox-text-muted, currentColor)')
+          .style(
+            'fill',
+            'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))'
+          )
           .style('font-variant-numeric', 'tabular-nums')
           .text(fmt(l.v));
       });
@@ -7032,7 +7067,10 @@
         .attr('text-anchor', 'end')
         .attr('dominant-baseline', 'middle')
         .attr('font-size', 12)
-        .style('fill', 'var(--dbox-text-muted, currentColor)')
+        .style(
+          'fill',
+          'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))'
+        )
         .attr('transform', 'translate(-6,' + vm._gridHeight / 2 + ')')
         .text(function (d) {
           return d;
@@ -7066,7 +7104,10 @@
           .attr('class', 'axis-title')
           .attr('font-size', 13)
           .attr('font-weight', 400)
-          .style('fill', 'var(--dbox-text-secondary, currentColor)')
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
           .attr('text-anchor', 'middle')
           .attr(
             'transform',
@@ -7101,7 +7142,10 @@
         .append('text')
         .attr('text-anchor', 'middle')
         .attr('font-size', 12)
-        .style('fill', 'var(--dbox-text-muted, currentColor)')
+        .style(
+          'fill',
+          'var(--dbox-text-muted, color-mix(in srgb, currentColor 64%, transparent))'
+        )
         .text(function (d) {
           return d;
         });
@@ -7135,7 +7179,10 @@
           .attr('class', 'axis-title')
           .attr('font-size', 13)
           .attr('font-weight', 400)
-          .style('fill', 'var(--dbox-text-secondary, currentColor)')
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
           .attr('text-anchor', 'middle')
           .attr(
             'transform',
@@ -7407,7 +7454,7 @@
         .attr('width', 118)
         .attr('height', vm._config.size.height * 0.8 + 40)
         .attr('rx', 4)
-        .style('fill', 'var(--dbox-surface, #fff)')
+        .style('fill', 'var(--dbox-surface, Canvas)')
         .style('opacity', 0.6);
 
       // legend title, wrapped to the legend's width
@@ -7460,7 +7507,10 @@
         .attr('text-anchor', 'start')
         .attr('font-size', 11)
         .style('font-variant-numeric', 'tabular-nums')
-        .style('fill', 'var(--dbox-text-secondary, currentColor)')
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
         .text(function (d) {
           var max = vm._scales.color.invertExtent(d)[1];
           // A host's cap on the top class (e.g. 100 for percentages).
@@ -7483,7 +7533,10 @@
         .attr('text-anchor', 'start')
         .attr('font-size', 11)
         .style('font-variant-numeric', 'tabular-nums')
-        .style('fill', 'var(--dbox-text-secondary, currentColor)')
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        )
         .text(function (d, i) {
           if (i === 0) {
             var min = vm._scales.color.invertExtent(d)[0];
@@ -7566,6 +7619,7 @@
 
       // Leaflet's stylesheet gives the map Helvetica; take the page's font.
       vm._map.getContainer().style.fontFamily = 'inherit';
+      vm.utils.ensureSurface(vm._map.getContainer());
 
       // Basemap: map.tiles is a tile URL template, or false for none. The
       // default is the same OpenStreetMap France style as before, over https
@@ -7652,7 +7706,7 @@
             weight: 1,
             opacity: 1,
           });
-          d3.select(layer._path).style('stroke', 'var(--dbox-surface, #fff)');
+          d3.select(layer._path).style('stroke', 'var(--dbox-surface, Canvas)');
 
           layer.on({
             mouseover: function mouseover() {
@@ -7748,7 +7802,7 @@
         .attr('text-anchor', 'middle')
         .attr('font-size', 11)
         .style('fill', 'var(--dbox-text, currentColor)')
-        .style('stroke', 'var(--dbox-surface, #fff)')
+        .style('stroke', 'var(--dbox-surface, Canvas)')
         .style('stroke-width', 3)
         .style('paint-order', 'stroke')
         .style('pointer-events', 'none')
@@ -9583,7 +9637,7 @@
             vm._config.opacity !== undefined ? vm._config.opacity : 1
           )
           // A ring in the page's surface colour keeps overlapping dots apart.
-          .style('stroke', 'var(--dbox-surface, #fff)')
+          .style('stroke', 'var(--dbox-surface, Canvas)')
           .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (vm._config.events.mouseover) {
@@ -9663,7 +9717,7 @@
             vm._config.opacity !== undefined ? vm._config.opacity : 1
           )
           // A ring in the page's surface colour keeps overlapping dots apart.
-          .style('stroke', 'var(--dbox-surface, #fff)')
+          .style('stroke', 'var(--dbox-surface, Canvas)')
           .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (vm._config.events.mouseover) {
@@ -10084,7 +10138,10 @@
       };
       labels
         .attr('font-size', 12)
-        .style('fill', 'var(--dbox-text-secondary, currentColor)');
+        .style(
+          'fill',
+          'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+        );
       labels.each(function (d) {
         d3.select(this).call(vm.utils.wrap, Math.max(colWidth(d) - 4, 56), tip);
       });
@@ -10182,7 +10239,7 @@
               ? vm._scales.color(d[vm._config.fill])
               : vm._getQuantileColor(d[vm._config.fill], 'default');
           })
-          .style('stroke', 'var(--dbox-surface, #fff)')
+          .style('stroke', 'var(--dbox-surface, Canvas)')
           .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (
@@ -10323,7 +10380,7 @@
             vm._scales.y(d[0][1] / d[0].data.totalCollapse);
           return h;
         })
-        .style('stroke', 'var(--dbox-surface, #fff)')
+        .style('stroke', 'var(--dbox-surface, Canvas)')
         .attr('stroke-width', 1)
         .attr('fill', function (d) {
           return vm._scales.color(d[vm._config.fill]);
@@ -10946,7 +11003,10 @@
           .append('text')
           .attr('class', 'dbox-label')
           .attr('font-size', 12)
-          .style('fill', 'var(--dbox-text-secondary, currentColor)')
+          .style(
+            'fill',
+            'var(--dbox-text-secondary, color-mix(in srgb, currentColor 72%, transparent))'
+          )
           .style('font-variant-numeric', 'tabular-nums');
       };
 
@@ -11014,7 +11074,7 @@
           t.attr('x', e.x - 4)
             .attr('y', e.y - 10)
             .attr('text-anchor', 'end')
-            .style('stroke', 'var(--dbox-surface, #fff)')
+            .style('stroke', 'var(--dbox-surface, Canvas)')
             .style('stroke-width', 3)
             .style('paint-order', 'stroke');
         }

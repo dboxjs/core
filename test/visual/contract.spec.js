@@ -19,6 +19,12 @@ function readChart() {
     return true;
   }
   function rgb(str) {
+    // Chrome reports color-mix() results as color(srgb r g b / a), 0–1.
+    const srgb = str.match(/color\(srgb ([^)]+)\)/);
+    if (srgb) {
+      const p = srgb[1].split(/[ /]+/).filter(Boolean).map(Number);
+      return { r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p.length > 3 ? p[3] : 1 };
+    }
     const m = str.match(/rgba?\(([^)]+)\)/);
     if (!m) return null;
     const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
@@ -88,6 +94,19 @@ function readChart() {
       stroke: getComputedStyle(c).stroke === 'none' ? 0 : parseFloat(getComputedStyle(c).strokeWidth) || 0
     })),
     timelineDots: [...root.querySelectorAll('.dot')].filter(visible).length,
+    // Rings, halos, hairlines and panels dbox draws "in the page's surface
+    // colour": they must match the page, light or dark, tokens or not.
+    surfaceMismatch: [...root.querySelectorAll('[style*="var(--dbox-surface"]')]
+      .map((el) => {
+        const st = el.getAttribute('style');
+        const prop = /stroke:\s*var\(--dbox-surface/.test(st) ? 'stroke' : 'fill';
+        const c = rgb(getComputedStyle(el)[prop]);
+        if (!c || !bg) return null;
+        const off = Math.abs(c.r - bg.r) + Math.abs(c.g - bg.g) + Math.abs(c.b - bg.b);
+        return off > 6 ? el.tagName + '.' + (el.getAttribute('class') || '') + ' ' + prop + ' ' + getComputedStyle(el)[prop] : null;
+      })
+      .filter(Boolean)
+      .slice(0, 3),
     inlineOpacityDots: [...root.querySelectorAll('circle')].filter((c) => c.style.opacity !== '').length
   };
 }
@@ -160,6 +179,7 @@ for (const name of CASES) {
       }
       if (name === 'timeline') expect.soft(c.timelineDots, 'markers on every point').toBe(0);
       expect.soft(c.inlineOpacityDots, 'inline opacity a host cannot override').toBe(0);
+      expect.soft(c.surfaceMismatch, "surface-coloured marks that don't match the page").toEqual([]);
     });
   }
 }
