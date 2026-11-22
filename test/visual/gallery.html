@@ -39,7 +39,9 @@
     dark: params.has('dark'),
     // A host asking for checkboxes (the Vpress editor), whose container
     // (.empty-chart) has no height of its own yet when the chart draws.
-    checkbox: params.has('checkbox')
+    checkbox: params.has('checkbox'),
+    // A series with no values: what a host's legend filter leaves behind.
+    emptySeries: params.has('emptySeries')
   };
   if (window.GALLERY.checkbox) {
     // dbox sizes a checkbox legend from the first .empty-chart on the page;

@@ -142,7 +142,7 @@
         .data({ raw: F.r08 });
       var tl = c
         .layer(dbox.timeline)
-        .series(['Senate', 'House'])
+        .series(G.emptySeries ? ['Senate', 'House', 'Filtered out'] : ['Senate', 'House'])
         .x('date')
         .colors(d3.scaleOrdinal().domain(['Senate', 'House']).range([BLUE, '#eb6834']));
       if (tl.labels) tl.labels('last');

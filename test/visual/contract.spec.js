@@ -181,6 +181,14 @@ for (const dark of [false, true]) {
   });
 }
 
+// A series with no values (a host filtered it out) must not stop the chart.
+test('timeline: a series with no values draws the others', async ({ page }) => {
+  const errors = await openCase(page, 'timeline', { emptySeries: true });
+  expect(errors, 'page errors').toEqual([]);
+  const ends = await page.$$eval('#chart .dbox-end-label', (ts) => ts.map((t) => t.textContent));
+  expect(ends).toEqual(['Senate 65.3', 'House 57.8']);
+});
+
 // A host that asks for a checkbox legend (the Vpress editor) gets one row per
 // series, whatever height its container has when the chart draws.
 test('checkbox legend: a row per series when a host asks for it', async ({ page }) => {

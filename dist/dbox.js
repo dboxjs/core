@@ -10971,8 +10971,13 @@
 
       // 'last': one label per line, at its last point, pushed apart when two
       // would overlap.
-      var many = vm._lines.length > 1;
-      var ends = vm._lines
+      // A series with no values (a host's legend filter can leave one) gets no
+      // label, and doesn't stop the others.
+      var drawn = vm._lines.filter(function (line) {
+        return line.values && line.values.length > 0;
+      });
+      var many = drawn.length > 1;
+      var ends = drawn
         .map(function (line) {
           var last = line.values[line.values.length - 1];
           return {
