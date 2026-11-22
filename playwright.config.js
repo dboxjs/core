@@ -10,7 +10,8 @@ module.exports = defineConfig({
   testMatch: /.*\.spec\.js$/,
   fullyParallel: true,
   reporter: [['list']],
-  snapshotPathTemplate: '{testDir}/__screenshots__/{arg}-{projectName}{ext}',
+  // Per platform: fonts differ between macOS, Linux and Windows.
+  snapshotPathTemplate: '{testDir}/__screenshots__/{platform}/{arg}-{projectName}{ext}',
   expect: {
     // threshold 0.05 per pixel (Playwright's default 0.2 lets a 10% opacity
     // change on every bar through); 0.2% of pixels may differ (anti-aliasing).

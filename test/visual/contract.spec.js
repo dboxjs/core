@@ -60,7 +60,8 @@ function readChart() {
     .map((t) => {
       const s = getComputedStyle(t);
       const r = t.getBoundingClientRect();
-      const cls = (t.getAttribute('class') || '') + ' ' + (t.parentElement.getAttribute('class') || '');
+      const own = (t.getAttribute('class') || '').split(/\s+/);
+      const cls = own.join(' ') + ' ' + (t.parentElement.getAttribute('class') || '');
       return {
         text: t.textContent.trim(),
         cls,
@@ -73,7 +74,28 @@ function readChart() {
         // contrast is against the mark, so the page-contrast rule skips it.
         // (.dbox-on-mark: dbox picks that text's ink for its mark, see inkOn.)
         onMark: !!t.closest('.division, .leaflet-zoom-animated, .dbox-on-mark'),
-        title: /legend-title|axis-title|title/.test(cls)
+        // Only an axis or legend title may be bold (its own class, not a parent's).
+        title: own.includes('legend-title') || own.includes('axis-title'),
+        markInk: (() => {
+          // For text on a mark: its contrast with the mark under it, and the
+          // best either ink (white or near-black) could have had.
+          if (!t.closest('.division, .leaflet-zoom-animated, .dbox-on-mark')) return null;
+          const cx = r.x + r.width / 2;
+          const cy = r.y + r.height / 2;
+          const under = document.elementsFromPoint(cx, cy).find((el) => el !== t && !el.closest('text') && /^(rect|path|circle)$/i.test(el.tagName));
+          if (!under) return null;
+          const markFill = rgb(getComputedStyle(under).fill);
+          const ink = rgb(s.fill && s.fill !== 'none' ? s.fill : s.color);
+          if (!markFill || !ink) return null;
+          const ratio = (a, b) => {
+            const x = lum(a);
+            const y = lum(b);
+            return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+          };
+          const white = { r: 255, g: 255, b: 255 };
+          const dark = { r: 26, g: 26, b: 25 };
+          return { got: ratio(ink, markFill), best: Math.max(ratio(white, markFill), ratio(dark, markFill)) };
+        })()
       };
     });
 
@@ -154,7 +176,13 @@ for (const name of CASES) {
 
       // 4. No text drawn over other text, and none cut off at the chart's edge.
       const outside = c.texts
-        .filter((t) => t.box.y < c.chartBox.top - 1 || t.box.x < c.chartBox.left - 1 || t.box.x + t.box.w > c.chartBox.right + 1)
+        .filter(
+          (t) =>
+            t.box.y < c.chartBox.top - 1 ||
+            t.box.x < c.chartBox.left - 1 ||
+            t.box.x + t.box.w > c.chartBox.right + 1 ||
+            t.box.y + t.box.h > c.chartBox.bottom + 1
+        )
         .map((t) => t.text);
       expect.soft(outside, 'text outside the chart').toEqual([]);
       expect.soft(overlaps(c.texts), 'overlapping text').toEqual([]);
@@ -164,6 +192,12 @@ for (const name of CASES) {
         .filter((t) => !t.onMark && t.contrast !== null && t.contrast < 4.5)
         .map((t) => `${t.text} (${t.contrast.toFixed(2)}:1)`);
       expect.soft(faint, 'text below 4.5:1').toEqual([]);
+
+      // Text on a mark uses the better of the two inks for that mark.
+      const poorInk = c.texts
+        .filter((t) => t.markInk && t.markInk.got < t.markInk.best - 0.05)
+        .map((t) => `${t.text} (${t.markInk.got.toFixed(2)}:1, could be ${t.markInk.best.toFixed(2)}:1)`);
+      expect.soft(poorInk, 'text on a mark in the weaker ink').toEqual([]);
 
       // 6. Legends: a plain key unless a host asks for checkboxes; no copy in the code.
       expect.soft(c.checkboxes, 'checkbox legend by default').toBe(0);
@@ -193,10 +227,24 @@ for (const dark of [false, true]) {
     const tip = await page.waitForSelector('.d3-tip', { state: 'visible', timeout: 3000 });
     const s = await tip.evaluate((el) => {
       const cs = getComputedStyle(el);
-      return { bg: cs.backgroundColor, color: cs.color, family: cs.fontFamily, body: getComputedStyle(document.body).fontFamily };
+      const parse = (str) => {
+        const m = str.match(/rgba?\(([^)]+)\)/);
+        return m ? m[1].split(/[ ,/]+/).filter(Boolean).map(Number) : null;
+      };
+      const lum = (p) => {
+        const f = (v) => {
+          v /= 255;
+          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+        };
+        return 0.2126 * f(p[0]) + 0.7152 * f(p[1]) + 0.0722 * f(p[2]);
+      };
+      const a = parse(cs.backgroundColor);
+      const b = parse(cs.color);
+      const ratio = a && b ? (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05) : 0;
+      return { bg: cs.backgroundColor, alpha: a && a.length > 3 ? a[3] : 1, ratio, family: cs.fontFamily, body: getComputedStyle(document.body).fontFamily };
     });
-    expect(s.bg, 'tooltip background').not.toBe('rgba(0, 0, 0, 0)');
-    expect(s.bg, 'tooltip background differs from its text').not.toBe(s.color);
+    expect(s.alpha, 'tooltip background is opaque').toBeGreaterThan(0.9);
+    expect(s.ratio, 'tooltip text contrast').toBeGreaterThanOrEqual(4.5);
     expect(s.family, "tooltip in the page's font").toBe(s.body);
   });
 }

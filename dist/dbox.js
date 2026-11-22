@@ -3967,57 +3967,40 @@
     /**
      * Draw Stack Labels
      */
+    /**
+     * Each stacked segment's value, centred in the segment, only where it
+     * fits, in the ink that reads on the segment's colour (they inherited the
+     * segment's own fill before, and could not be seen).
+     */
     Bars.drawStackLabels = function () {
       var vm = this;
-      var groups = vm.chart.svg().selectAll('.division');
-      var index = 0;
-      groups.each(function (data) {
-        var _this = this;
-
-        var stacks = d3.select(this).selectAll('rect').nodes();
-        // Get rect height to condition label drawing
-        data.forEach(function (d) {
-          var el = _this;
-          var dat = d;
-          var rect = stacks[index];
-          index++;
-          var rectH = rect.getBBox().height;
-          //var rectW = rect.getBBox().width;
-          if (rectH > 35) {
-            d3.select(el)
+      vm.chart
+        .svg()
+        .selectAll('.division')
+        .each(function (series) {
+          var group = d3.select(this);
+          var fill = group.attr('fill');
+          var ink = vm.utils.inkOn(fill);
+          group.selectAll('rect').each(function (d) {
+            var box = this.getBBox();
+            var value = d.data[series.key];
+            if (!value || box.height < 18 || box.width < 24) return;
+            var label = group
               .append('text')
-              .attr('class', 'dbox-label')
+              .attr('class', 'dbox-label dbox-on-mark')
               .attr('text-anchor', 'middle')
-              .attr('transform', function () {
-                var barReference;
-                if (vm._config.x) {
-                  barReference = vm._scales.x.bandwidth();
-                  return (
-                    'translate(' +
-                    (vm._scales.x(dat.data[vm._config.x]) + barReference / 2) +
-                    ',' +
-                    (vm._scales.y(dat[1]) + 20) +
-                    ')'
-                  );
-                }
-                barReference = vm._scales.y.bandwidth();
-                return (
-                  'translate(' +
-                  (vm._scales.x(dat.data[1]) - 30) +
-                  ',' +
-                  (vm._scales.y(dat.data[vm._config.y]) + barReference / 2) +
-                  ')'
-                );
-              })
-              .text(function () {
-                return dat.data[data.key]
-                  ? vm.utils.format(null, true)(dat.data[data.key])
-                  : '';
-              });
-          }
+              .attr('x', box.x + box.width / 2)
+              .attr('y', box.y + box.height / 2)
+              .attr('dy', '0.35em')
+              .attr('font-size', 12)
+              .style('fill', ink)
+              .style('font-variant-numeric', 'tabular-nums')
+              .style('pointer-events', 'none')
+              .text(vm.utils.format(null, true)(value));
+            var w = label.node().getComputedTextLength();
+            if (w > box.width - 6) label.remove();
+          });
         });
-        index = 0;
-      });
     };
 
     /**
