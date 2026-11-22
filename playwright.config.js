@@ -12,7 +12,9 @@ module.exports = defineConfig({
   reporter: [['list']],
   snapshotPathTemplate: '{testDir}/__screenshots__/{arg}-{projectName}{ext}',
   expect: {
-    toHaveScreenshot: { maxDiffPixelRatio: 0.002, animations: 'disabled' }
+    // threshold 0.05 per pixel (Playwright's default 0.2 lets a 10% opacity
+    // change on every bar through); 0.2% of pixels may differ (anti-aliasing).
+    toHaveScreenshot: { threshold: 0.05, maxDiffPixelRatio: 0.002, animations: 'disabled' }
   },
   use: {
     baseURL: 'http://127.0.0.1:8766',

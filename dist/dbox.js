@@ -3565,7 +3565,6 @@
             ? vm._scales.color(d[vm._config.fill])
             : vm._getQuantileColor(d[vm._config.fill], 'default');
         })
-        .style('opacity', 0.9)
         .on('mouseover', function (d, i) {
           if (
             vm._config.hasOwnProperty('quantiles') &&
@@ -4008,6 +4007,9 @@
         })
         .enter()
         .append('rect')
+        // A hairline in the page's surface colour between stacked segments.
+        .style('stroke', 'var(--dbox-surface, #fff)')
+        .attr('stroke-width', 1)
         .attr('y', function (d) {
           return vm._scales.y(d[1]);
         })
@@ -4100,6 +4102,8 @@
         })
         .enter()
         .append('rect')
+        .style('stroke', 'var(--dbox-surface, #fff)')
+        .attr('stroke-width', 1)
         .attr('y', function (d) {
           return vm._scales.y(d.data[vm._config.y]);
         })
@@ -9555,6 +9559,9 @@
             'opacity',
             vm._config.opacity !== undefined ? vm._config.opacity : 1
           )
+          // A ring in the page's surface colour keeps overlapping dots apart.
+          .style('stroke', 'var(--dbox-surface, #fff)')
+          .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (vm._config.events.mouseover) {
               vm._config.events.mouseover.call(vm, d, i);
@@ -9632,6 +9639,9 @@
             'opacity',
             vm._config.opacity !== undefined ? vm._config.opacity : 1
           )
+          // A ring in the page's surface colour keeps overlapping dots apart.
+          .style('stroke', 'var(--dbox-surface, #fff)')
+          .attr('stroke-width', 1)
           .on('mouseover', function (d, i) {
             if (vm._config.events.mouseover) {
               vm._config.events.mouseover.call(vm, d, i);
