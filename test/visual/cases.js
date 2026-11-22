@@ -175,6 +175,7 @@
         .sortBy({ x: 'asc', y: 'desc' })
         .colors(['#184f95', '#86b6ef', '#f0efec', '#f29b8f', '#b3261e']);
       if (hm.colorScale) hm.colorScale('diverging', { midpoint: 0 });
+      if (G.labels && hm.labels) hm.labels(true);
       c.draw();
     },
 

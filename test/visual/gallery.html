@@ -40,7 +40,9 @@
     // (.empty-chart) has no height of its own yet when the chart draws.
     checkbox: params.has('checkbox'),
     // A series with no values: what a host's legend filter leaves behind.
-    emptySeries: params.has('emptySeries')
+    emptySeries: params.has('emptySeries'),
+    // A host that turns value labels on.
+    labels: params.has('labels')
   };
   if (window.GALLERY.checkbox) {
     // dbox sizes a checkbox legend from the first .empty-chart on the page;

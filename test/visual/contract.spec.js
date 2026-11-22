@@ -150,10 +150,13 @@ function overlaps(texts) {
   return found;
 }
 
-for (const name of CASES) {
+// Every case as dbox draws it by default, plus heatmap with value labels on.
+const RUNS = CASES.map((name) => ({ name, labels: false })).concat([{ name: 'heatmap', labels: true }]);
+
+for (const { name, labels } of RUNS) {
   for (const dark of [false, true]) {
-    test(`${name} ${dark ? 'dark' : 'light'}: draws with the host's look`, async ({ page }) => {
-      const errors = await openCase(page, name, { dark });
+    test(`${name}${labels ? ' with labels' : ''} ${dark ? 'dark' : 'light'}: draws with the host's look`, async ({ page }) => {
+      const errors = await openCase(page, name, { dark, labels });
       expect(errors, 'page errors').toEqual([]);
       const c = await page.evaluate(readChart);
 
