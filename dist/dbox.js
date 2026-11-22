@@ -999,6 +999,19 @@
       vm._data = [];
 
       // Define margin sizes and styles
+      // A y axis title goes above the axis when the left margin can't hold
+      // it, so keep room for it there (on dbox's own copy of the margins: the
+      // host's object is left as it is).
+      if (
+        vm._config.yAxis &&
+        vm._config.yAxis.enabled !== false &&
+        vm._config.yAxis.text &&
+        vm._config.size.margin.top < 26
+      ) {
+        vm._config.size = Object.assign({}, vm._config.size, {
+          margin: Object.assign({}, vm._config.size.margin, { top: 26 }),
+        });
+      }
       vm._margin = vm._config.size.margin;
       vm._addStyle = mergeStyle(vm._config.addStyle);
 
@@ -1190,6 +1203,8 @@
         /** @todo ONE MAIN AXES THEN ADD THE POSSIBILITY FOR THE LAYER TO OVERRIDE */
         vm._axes = vm.axes();
         vm.drawAxes();
+        if (vm._plainLegendBox)
+          legendBelowWhenNarrow.call(vm, vm._plainLegendBox);
 
         // Draw layers after axes
         vm.drawLayers();
@@ -1946,7 +1961,9 @@
         .attr('font-weight', vm._addStyle.legend.text.fontWeight);
 
       if (vm._config.legendType !== 'checkbox') {
-        legendBelowWhenNarrow.call(vm, legendBox);
+        // Placed once the axes are drawn (Chart.draw): a key that moves under
+        // the chart goes below the x axis as actually drawn.
+        vm._plainLegendBox = legendBox;
       }
 
       // Prevent default scrolling of all elements inside legendBox
@@ -2027,10 +2044,22 @@
         x += w;
       });
       var height = y + 20;
-      legendBox.attr(
-        'transform',
-        'translate(' + margin.left + ',' + (vm._config.size.height + 4) + ')'
-      );
+      // Under the x axis as drawn: staggered labels and its title included.
+      var top = vm._config.size.height + 4;
+      if (vm._xAxis && vm._xAxis.node()) {
+        var axisBox = vm._xAxis.node().getBBox();
+        var axisY = /translate\(\s*[-\d.e]+[ ,]+([-\d.e]+)/.exec(
+          vm._xAxis.attr('transform') || ''
+        );
+        var axisBottom =
+          margin.top +
+          (axisY ? +axisY[1] : vm._height) +
+          axisBox.y +
+          axisBox.height;
+        top = Math.max(top, axisBottom + 10);
+      }
+      legendBox.attr('transform', 'translate(' + margin.left + ',' + top + ')');
+      height += top - vm._config.size.height;
       var svgWidth = vm._fullSvg.attr('width');
       var svgHeight = vm._config.size.height + height + 8;
       vm._fullSvg
