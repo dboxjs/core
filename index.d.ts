@@ -68,7 +68,7 @@ export interface ChartConfig {
   yAxis?: AxisConfig;
   /** Show the legend. */
   legendEnabled?: boolean;
-  /** The legend's title. */
+  /** The legend's title. A checkbox legend draws no rows without it. */
   legendTitle?: string;
   /** The selector of the element to draw into. */
   bindTo?: string;
@@ -97,7 +97,7 @@ export type ChartData = RawData | CsvData;
 export interface LegendItem {
   /** The series name. */
   name: string;
-  /** Whether the series shows. */
+  /** Whether the item's box is ticked. It does not hide the series. */
   active: boolean;
 }
 
@@ -132,7 +132,11 @@ export interface Chart {
   data(data: ChartData): Chart;
   /** Set the legend items a host controls. */
   legend(items: LegendItem[]): Chart;
-  /** Set how the legend items toggle series. */
+  /**
+   * Draw the legend as checkboxes. Drawing only: a click calls events.onClickLegend,
+   * which is not in these types; keep an `events` object in the config.
+   * Set legendTitle, or no rows draw.
+   */
   legendType(type: 'checkbox'): Chart;
   /** Add a layer, such as dbox.bars, and get it back to configure. */
   layer<L>(factory: LayerFactory<L>): L & Layer;
