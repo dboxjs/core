@@ -6,6 +6,7 @@ interface Window {
   FIXTURES: any;
   GALLERY: any;
   __drawn: boolean;
+  __afterDestroy: number;
   __errors: string[];
   __redraw: () => void;
   GALLERY_CASES: string[];

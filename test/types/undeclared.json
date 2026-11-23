@@ -5,7 +5,8 @@
     "id",
     "legend",
     "maxThickness",
-    "sortBy"
+    "sortBy",
+    "tip"
   ],
   "Chart": [
     "addStyle",

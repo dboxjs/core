@@ -2,12 +2,12 @@
   "axisFormats": {
     "verdict": "dropped",
     "member": "AxisConfig.decimals, formatPreffix, formatSuffix",
-    "evidence": "with yAxis decimals 1, prefix $ and suffix M, the y tick labels read 0.0, 0.5, 1.0, unformatted; the bar value labels did take them ($3 M)"
+    "evidence": "the y tick formatter runs only when yAxis.ticks is set (lib/chart.js:713-719); without it the tick labels read 0.0, 0.5, 1.0 although the bar value labels take the format ($3 M); with ticks: {} they read $0 M to $5 M, and decimals does not pad integer ticks. Left undeclared (R9): ticks has no tested shape"
   },
   "barsColorScale": {
     "verdict": "kept",
     "member": "Bars.colors(colors: Colors) takes a scale",
-    "evidence": "first rect.bar fill is rgb(235, 104, 52), the colour the scale gives south"
+    "evidence": "first rect.bar fill is rgb(235, 104, 52), the colour the scale gives south; holds only for a scale with its domain set: an empty domain is replaced by the default colours (bars.js:414-430)"
   },
   "csvBars": {
     "verdict": "kept",
@@ -15,14 +15,14 @@
     "evidence": "38 rect.bar from fixtures/prodes.csv; the tallest is 1995"
   },
   "customTip": {
-    "verdict": "kept",
-    "member": "Bars.tip(html: (row: Row) => string): this",
-    "evidence": "hovering the first rect.bar shows a .d3-tip containing 2020"
+    "verdict": "dropped",
+    "member": "Bars.tip(html: (row: Row) => string)",
+    "evidence": "ignored on plain bars: hovering the first rect.bar showed the default tooltip, with no <b> from the custom function; used only by grouped and stacked bars, called with {key, axis, value}"
   },
   "destroyThenRedraw": {
     "verdict": "kept",
     "member": "Chart.destroy(): void",
-    "evidence": "draw, destroy, draw leaves 1 svg in #chart"
+    "evidence": "right after destroy() #chart holds 0 svg; after the redraw it holds 1"
   },
   "drawTwice": {
     "svgCount": 1,

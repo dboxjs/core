@@ -150,14 +150,12 @@ export interface Bars {
   y(column: string): this;
   /** The column the bar colours follow. */
   fill(column: string): this;
-  /** The colours, in order, or a scale. */
+  /** An array of colours, or a d3 ordinal scale with its domain set. */
   colors(colors: Colors): this;
   /** Stack bars made of these columns. */
   stackBy(columns: string[]): this;
   /** Draw a bar for each of these columns, side by side per group. */
   groupBy(columns: string[]): this;
-  /** The tooltip: returns the HTML shown when the pointer is over a bar. */
-  tip(html: (row: Row) => string): this;
 }
 
 /** A line chart layer. */

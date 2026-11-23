@@ -37,26 +37,19 @@ test('drawing twice without destroy: how many svg are left', async ({ page }) =>
 });
 
 test('destroy then draw again leaves one svg', async ({ page }) => {
-  await draw(page, 'destroyThenRedraw');
+  await page.goto('/test/visual/api.html');
+  await page.evaluate(() => window.API_CASES.destroyThenRedraw());
+  await page.waitForSelector('#chart svg rect');
+  await page.waitForTimeout(300);
   const n = await page.locator('#chart svg').count();
+  const mid = await page.evaluate(() => window.__afterDestroy);
   verdicts.destroyThenRedraw = {
-    verdict: n === 1 ? 'kept' : 'dropped',
+    verdict: n === 1 && mid === 0 ? 'kept' : 'dropped',
     member: 'Chart.destroy(): void',
-    evidence: 'draw, destroy, draw leaves ' + n + ' svg in #chart'
+    evidence: 'right after destroy() #chart holds ' + mid + ' svg; after the redraw it holds ' + n
   };
+  expect(mid).toBe(0);
   expect(n).toBe(1);
-});
-
-test('a custom tip shows on hover', async ({ page }) => {
-  await draw(page, 'customTip');
-  await page.locator('#chart rect.bar').first().hover();
-  const tip = page.locator('.d3-tip').filter({ hasText: '2020' });
-  await expect(tip.first()).toBeVisible();
-  verdicts.customTip = {
-    verdict: 'kept',
-    member: 'Bars.tip(html: (row: Row) => string): this',
-    evidence: 'hovering the first rect.bar shows a .d3-tip containing 2020'
-  };
 });
 
 test('data can be a CSV file', async ({ page }) => {
@@ -87,17 +80,22 @@ test('bars colour their marks with a d3 scale', async ({ page }) => {
   verdicts.barsColorScale = {
     verdict: 'kept',
     member: 'Bars.colors(colors: Colors) takes a scale',
-    evidence: 'first rect.bar fill is ' + got + ', the colour the scale gives south'
+    evidence: 'first rect.bar fill is ' + got + ', the colour the scale gives south; holds only for a scale with its domain set: an empty domain is replaced by the default colours (bars.js:414-430)'
   };
 });
 
 // Cases that ran and failed, so their code is gone. Kept here as the record:
 // the run showed what is written, and the declarations were left out or narrowed.
 const DROPPED = {
+  customTip: {
+    verdict: 'dropped',
+    member: 'Bars.tip(html: (row: Row) => string)',
+    evidence: 'ignored on plain bars: hovering the first rect.bar showed the default tooltip, with no <b> from the custom function; used only by grouped and stacked bars, called with {key, axis, value}'
+  },
   axisFormats: {
     verdict: 'dropped',
     member: 'AxisConfig.decimals, formatPreffix, formatSuffix',
-    evidence: 'with yAxis decimals 1, prefix $ and suffix M, the y tick labels read 0.0, 0.5, 1.0, unformatted; the bar value labels did take them ($3 M)'
+    evidence: 'the y tick formatter runs only when yAxis.ticks is set (lib/chart.js:713-719); without it the tick labels read 0.0, 0.5, 1.0 although the bar value labels take the format ($3 M); with ticks: {} they read $0 M to $5 M, and decimals does not pad integer ticks. Left undeclared (R9): ticks has no tested shape'
   },
   scatterColorScale: {
     verdict: 'dropped',

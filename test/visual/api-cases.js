@@ -35,13 +35,7 @@
       c.layer(dbox.bars).x('year').y('km2');
       c.draw();
       c.destroy();
-      c.draw();
-    },
-    customTip: function () {
-      var c = bars().data({ raw: rows });
-      c.layer(dbox.bars).x('year').y('km2').tip(function (d) {
-        return '<b>' + d.year + '</b>';
-      });
+      window.__afterDestroy = document.querySelectorAll('#chart svg').length;
       c.draw();
     },
     csvBars: function () {
