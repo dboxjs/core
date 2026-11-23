@@ -16,4 +16,13 @@
   dbox.chart({ size: size, decimals: 1 });
   // @ts-expect-error  timeline label modes are last and all
   c.layer(dbox.timeline).labels('some');
+  // Every layer has end(), so each can stand where a Layer is wanted.
+  /** @type {import('../../index').Layer[]} */
+  var layers = [
+    c.layer(dbox.bars), c.layer(dbox.timeline), c.layer(dbox.heatmap),
+    c.layer(dbox.scatter), c.layer(dbox.spineplot), c.layer(dbox.leaflet)
+  ];
+  var bare = /** @type {import('../../index').Bars} */ (/** @type {unknown} */ (null));
+  /** @type {import('../../index').Layer} */
+  var asLayer = bare;
 })();

@@ -70,7 +70,11 @@ export interface ChartConfig {
   legendEnabled?: boolean;
   /** The legend's title. A checkbox legend draws no rows without it. */
   legendTitle?: string;
-  /** The selector of the element to draw into. */
+  /**
+   * Where to draw. For the bar, line, heatmap, scatter and spineplot layers, a selector
+   * of the element, such as '#chart'. A map (the leaflet layer) takes the element's bare id,
+   * such as 'leaflet-wrapper', with no '#'.
+   */
   bindTo?: string;
   /** The map, for a leaflet layer. */
   map?: MapConfig;
@@ -126,7 +130,11 @@ export interface Layer {
 
 /** A chart. */
 export interface Chart {
-  /** Set the selector of the element to draw into. */
+  /**
+   * Set where to draw. For the bar, line, heatmap, scatter and spineplot layers, a selector
+   * of the element, such as '#chart'. A map (the leaflet layer) takes the element's bare id,
+   * such as 'leaflet-wrapper', with no '#'.
+   */
   bindTo(selector: string): Chart;
   /** Set the data to draw. */
   data(data: ChartData): Chart;
@@ -147,7 +155,7 @@ export interface Chart {
 }
 
 /** A bar chart layer. */
-export interface Bars {
+export interface Bars extends Layer {
   /** The column on the x axis. */
   x(column: string): this;
   /** The column on the y axis. */
@@ -163,7 +171,7 @@ export interface Bars {
 }
 
 /** A line chart layer. */
-export interface Timeline {
+export interface Timeline extends Layer {
   /** The column on the x axis. */
   x(column: string): this;
   /** The columns drawn as lines. */
@@ -175,7 +183,7 @@ export interface Timeline {
 }
 
 /** A heatmap layer. */
-export interface Heatmap {
+export interface Heatmap extends Layer {
   /** The column on the x axis. */
   x(column: string): this;
   /** The column on the y axis. */
@@ -195,7 +203,7 @@ export interface Heatmap {
 }
 
 /** A scatter plot layer. */
-export interface Scatter {
+export interface Scatter extends Layer {
   /** The column on the x axis. */
   x(column: string): this;
   /** The column on the y axis. */
@@ -209,7 +217,7 @@ export interface Scatter {
 }
 
 /** A spineplot layer: columns as wide as their category's total. */
-export interface Spineplot {
+export interface Spineplot extends Layer {
   /** Stack the segments of these columns. */
   stackBy(columns: string[]): this;
   /** The column the segment colours follow. */
@@ -223,7 +231,7 @@ export interface Spineplot {
 }
 
 /** A choropleth layer on a Leaflet map. */
-export interface Leaflet {
+export interface Leaflet extends Layer {
   /** The column that matches a row to a shape. */
   id(column: string): this;
   /** The column the shape colours follow. */
