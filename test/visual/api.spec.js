@@ -101,6 +101,56 @@ test('bars colour their marks with a d3 scale', async ({ page }) => {
   };
 });
 
+// Colours and the legend. Each case draws Beta first and lists Alpha first in
+// the legend; the colours are red then blue.
+const RED = 'rgb(255, 0, 0)';
+const BLUE = 'rgb(0, 0, 255)';
+
+// What each name drew in, read off the marks: [name, computed colour] pairs.
+async function colourOf(page, kind) {
+  return page.evaluate((k) => {
+    const out = {};
+    const name = (el) => {
+      const d = el.__data__;
+      let key = d && (d.name || (d.datum && d.datum.g) || d.key || (d.data && d.data.key));
+      if (!key && el.parentNode && el.parentNode.__data__) key = el.parentNode.__data__.key;
+      return key;
+    };
+    const sel = k === 'timeline' ? 'svg path.line' : k === 'scatter' ? 'svg circle' : 'svg rect.bar, svg rect';
+    document.querySelectorAll(sel).forEach((el) => {
+      const key = name(el);
+      if (key === 'Alpha' || key === 'Beta') out[key] = getComputedStyle(el)[k === 'timeline' ? 'stroke' : 'fill'];
+    });
+    return out;
+  }, kind);
+}
+
+test('an array of colours goes to the legend names in order, whatever order the data draws in', async ({ page }) => {
+  const seen = {};
+  for (const [id, kind] of [['scatterColourOrder', 'scatter'], ['timelineColourOrder', 'timeline'], ['stackedColourOrder', 'stacked']]) {
+    await draw(page, id);
+    seen[id] = await colourOf(page, kind);
+    // Alpha is first in the legend, so it gets the first colour, though Beta draws first.
+    expect(seen[id], id).toEqual({ Alpha: RED, Beta: BLUE });
+  }
+  verdicts.colourOrderWithLegend = {
+    verdict: 'kept',
+    member: 'Scatter.colors, Timeline.colors, Bars.colors: an array goes to the legend names in order',
+    evidence: 'data drawn Beta then Alpha, legend [Alpha, Beta], colours [red, blue]: ' + JSON.stringify(seen)
+  };
+});
+
+test('with no legend an array of colours goes out in the order each category is first drawn', async ({ page }) => {
+  await draw(page, 'scatterNoLegendOrder');
+  // Beta is first in the rows, so Beta gets the first colour.
+  expect(await colourOf(page, 'scatter')).toEqual({ Beta: RED, Alpha: BLUE });
+  verdicts.colourOrderNoLegend = {
+    verdict: 'kept',
+    member: 'Scatter.colors: with no legend an array goes out in first-drawn order',
+    evidence: 'rows draw Beta first; colours [red, blue]; Beta is red, Alpha is blue'
+  };
+});
+
 // Cases that ran and failed, so their code is gone. Kept here as the record:
 // the run showed what is written, and the declarations were left out or narrowed.
 const DROPPED = {

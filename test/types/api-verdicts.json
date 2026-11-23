@@ -9,6 +9,16 @@
     "member": "Bars.colors(colors: Colors) takes a scale",
     "evidence": "first rect.bar fill is rgb(235, 104, 52), the colour the scale gives south; holds only for a scale with its domain set: an empty domain is replaced by the default colours (bars.js:414-430)"
   },
+  "colourOrderNoLegend": {
+    "verdict": "kept",
+    "member": "Scatter.colors: with no legend an array goes out in first-drawn order",
+    "evidence": "rows draw Beta first; colours [red, blue]; Beta is red, Alpha is blue"
+  },
+  "colourOrderWithLegend": {
+    "verdict": "kept",
+    "member": "Scatter.colors, Timeline.colors, Bars.colors: an array goes to the legend names in order",
+    "evidence": "data drawn Beta then Alpha, legend [Alpha, Beta], colours [red, blue]: {\"scatterColourOrder\":{\"Beta\":\"rgb(0, 0, 255)\",\"Alpha\":\"rgb(255, 0, 0)\"},\"timelineColourOrder\":{\"Beta\":\"rgb(0, 0, 255)\",\"Alpha\":\"rgb(255, 0, 0)\"},\"stackedColourOrder\":{\"Beta\":\"rgb(0, 0, 255)\",\"Alpha\":\"rgb(255, 0, 0)\"}}"
+  },
   "csvBars": {
     "verdict": "kept",
     "member": "CsvData { csv: string }, ChartData = RawData | CsvData",

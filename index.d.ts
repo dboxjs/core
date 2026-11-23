@@ -172,7 +172,11 @@ export interface Bars extends Layer {
 
 /** A line chart layer. */
 export interface Timeline extends Layer {
-  /** The column on the x axis. */
+  /**
+   * The column on the x axis. It must hold text in the form YYYY-MM-DD or a
+   * Date. A year such as "2020" or 2020 draws no line and raises no error:
+   * write it as "2020-01-01".
+   */
   x(column: string): this;
   /** The columns drawn as lines. */
   series(names: string[]): this;
@@ -210,7 +214,10 @@ export interface Scatter extends Layer {
   y(column: string): this;
   /** The column the dot colours follow. */
   fill(column: string): this;
-  /** Draw the figure the dots sit in. */
+  /**
+   * Called with no argument the dots stay circles. The implementation also
+   * takes 'square' (squares); that form is not declared here.
+   */
   figure(): this;
   /** The colours, in order. */
   colors(colors: string[]): this;

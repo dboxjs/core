@@ -12,6 +12,24 @@
   };
   var cat = [{ k: 'south', v: 3 }, { k: 'north', v: 5 }, { k: 'east', v: 4 }];
 
+  var REDBLUE = ['#ff0000', '#0000ff'];
+  var groups = [{ x: 1, y: 1, g: 'Beta' }, { x: 2, y: 2, g: 'Alpha' }, { x: 3, y: 3, g: 'Beta' }];
+  var wide = [{ date: '2020-01-01', Beta: 1, Alpha: 2 }, { date: '2021-01-01', Beta: 2, Alpha: 3 }];
+  function legendItems() {
+    return ['Alpha', 'Beta'].map(function (n) { return { name: n, active: true }; });
+  }
+  function colourChart(legend, xScale) {
+    return dbox
+      .chart({
+        size: size,
+        xAxis: { enabled: true, scale: xScale || 'linear' },
+        yAxis: { enabled: true, scale: 'linear' },
+        legendEnabled: legend,
+        legendTitle: 'Group'
+      })
+      .bindTo('#chart');
+  }
+
   function bars(extra) {
     return dbox
       .chart(Object.assign({
@@ -58,6 +76,28 @@
       var c = bars().data({ raw: cat });
       c.layer(dbox.bars).x('k').y('v').fill('k').colors(scale());
       c.draw();
+    },
+    // Colour order. The data draws Beta first and Alpha second; the legend lists
+    // Alpha first. The colours are red then blue. api.spec.js reads what each
+    // name got, with and without the legend.
+    scatterColourOrder: function () {
+      var c = colourChart(true).data({ raw: groups });
+      c.legend(legendItems());
+      c.layer(dbox.scatter).x('x').y('y').fill('g').colors(REDBLUE).end().draw();
+    },
+    scatterNoLegendOrder: function () {
+      var c = colourChart(false).data({ raw: groups });
+      c.layer(dbox.scatter).x('x').y('y').fill('g').colors(REDBLUE).end().draw();
+    },
+    timelineColourOrder: function () {
+      var c = colourChart(true, 'time').data({ raw: wide });
+      c.legend(legendItems());
+      c.layer(dbox.timeline).x('date').series(['Beta', 'Alpha']).colors(REDBLUE).end().draw();
+    },
+    stackedColourOrder: function () {
+      var c = colourChart(true, 'band').data({ raw: wide });
+      c.legend(legendItems());
+      c.layer(dbox.bars).stackBy(['Beta', 'Alpha']).x('date').colors(REDBLUE).end().draw();
     }
   };
 })();
