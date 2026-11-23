@@ -34,7 +34,7 @@ export interface AxisConfig {
 export interface TopojsonConfig {
   /** Where to load the TopoJSON file from. */
   url: string;
-  /** The map centre as [longitude, latitude]. */
+  /** The map centre as [latitude, longitude]. */
   center: [number, number];
   /** The names of the objects to draw from the file. */
   objects: string[];

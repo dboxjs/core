@@ -54,6 +54,10 @@
       return { name: n, active: true };
     });
   }
+  /**
+   * @param {Partial<dbox.ChartConfig>} extra
+   * @returns {dbox.ChartConfig}
+   */
   function base(extra) {
     var cfg = {
       size: {
