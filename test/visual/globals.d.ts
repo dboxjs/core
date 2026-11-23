@@ -9,4 +9,5 @@ interface Window {
   __errors: string[];
   __redraw: () => void;
   GALLERY_CASES: string[];
+  API_CASES: Record<string, () => void>;
 }

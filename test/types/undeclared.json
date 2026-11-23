@@ -5,12 +5,10 @@
     "id",
     "legend",
     "maxThickness",
-    "sortBy",
-    "tip"
+    "sortBy"
   ],
   "Chart": [
     "addStyle",
-    "destroy",
     "legendScrollHint",
     "legendTitle"
   ],

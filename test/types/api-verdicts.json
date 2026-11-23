@@ -1,0 +1,46 @@
+{
+  "axisFormats": {
+    "verdict": "dropped",
+    "member": "AxisConfig.decimals, formatPreffix, formatSuffix",
+    "evidence": "with yAxis decimals 1, prefix $ and suffix M, the y tick labels read 0.0, 0.5, 1.0, unformatted; the bar value labels did take them ($3 M)"
+  },
+  "barsColorScale": {
+    "verdict": "kept",
+    "member": "Bars.colors(colors: Colors) takes a scale",
+    "evidence": "first rect.bar fill is rgb(235, 104, 52), the colour the scale gives south"
+  },
+  "csvBars": {
+    "verdict": "kept",
+    "member": "CsvData { csv: string }, ChartData = RawData | CsvData",
+    "evidence": "38 rect.bar from fixtures/prodes.csv; the tallest is 1995"
+  },
+  "customTip": {
+    "verdict": "kept",
+    "member": "Bars.tip(html: (row: Row) => string): this",
+    "evidence": "hovering the first rect.bar shows a .d3-tip containing 2020"
+  },
+  "destroyThenRedraw": {
+    "verdict": "kept",
+    "member": "Chart.destroy(): void",
+    "evidence": "draw, destroy, draw leaves 1 svg in #chart"
+  },
+  "drawTwice": {
+    "svgCount": 1,
+    "destroyRuleKept": false
+  },
+  "scatterColorScale": {
+    "verdict": "dropped",
+    "member": "Scatter.colors(colors: Colors) takes a scale; narrowed to string[]",
+    "evidence": "first circle.scatter-0 fill is rgb(49, 130, 189), the default; the scale gives rgb(235, 104, 52)"
+  },
+  "spineplotColorScale": {
+    "verdict": "dropped",
+    "member": "Spineplot.colors(colors: Colors) takes a scale; narrowed to string[]",
+    "evidence": "first g.division rect fill is rgb(31, 119, 180), the default; the scale gives rgb(235, 104, 52)"
+  },
+  "timelineColorScale": {
+    "verdict": "dropped",
+    "member": "Timeline.colors(colors: Colors) takes a scale; narrowed to string[]",
+    "evidence": "first path.line stroke is rgb(31, 119, 180), the default; the scale gives rgb(235, 104, 52); timeline.js rebuilds the scale from config.colors"
+  }
+}

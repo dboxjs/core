@@ -84,8 +84,14 @@ export interface RawData {
   raw: Row[];
 }
 
+/** Data loaded from a CSV file, one row per line, columns named in the header. */
+export interface CsvData {
+  /** The URL of the CSV file. */
+  csv: string;
+}
+
 /** What data() takes. */
-export type ChartData = RawData;
+export type ChartData = RawData | CsvData;
 
 /** One entry of the legend a host passes in. */
 export interface LegendItem {
@@ -132,6 +138,8 @@ export interface Chart {
   layer<L>(factory: LayerFactory<L>): L & Layer;
   /** Draw the chart. */
   draw(): Chart;
+  /** Empty the element the chart draws into. */
+  destroy(): void;
 }
 
 /** A bar chart layer. */
@@ -148,6 +156,8 @@ export interface Bars {
   stackBy(columns: string[]): this;
   /** Draw a bar for each of these columns, side by side per group. */
   groupBy(columns: string[]): this;
+  /** The tooltip: returns the HTML shown when the pointer is over a bar. */
+  tip(html: (row: Row) => string): this;
 }
 
 /** A line chart layer. */
@@ -156,8 +166,8 @@ export interface Timeline {
   x(column: string): this;
   /** The columns drawn as lines. */
   series(names: string[]): this;
-  /** The colours, in order, or a scale. */
-  colors(colors: Colors): this;
+  /** The colours, in order. */
+  colors(colors: string[]): this;
   /** Value labels: 'last' (one at the end of each line) or 'all'. */
   labels(mode: 'last' | 'all'): this;
 }
@@ -192,8 +202,8 @@ export interface Scatter {
   fill(column: string): this;
   /** Draw the figure the dots sit in. */
   figure(): this;
-  /** The colours, in order, or a scale. */
-  colors(colors: Colors): this;
+  /** The colours, in order. */
+  colors(colors: string[]): this;
 }
 
 /** A spineplot layer: columns as wide as their category's total. */
@@ -206,8 +216,8 @@ export interface Spineplot {
   value(column: string): this;
   /** The column of categories. */
   category(column: string): this;
-  /** The colours, in order, or a scale. */
-  colors(colors: Colors): this;
+  /** The colours, in order. */
+  colors(colors: string[]): this;
 }
 
 /** A choropleth layer on a Leaflet map. */

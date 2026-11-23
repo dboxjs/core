@@ -8,5 +8,5 @@
     "types": [],
     "strict": false
   },
-  "files": ["../index.d.ts", "visual/globals.d.ts", "visual/cases.js", "types/misuse.js"]
+  "files": ["../index.d.ts", "visual/globals.d.ts", "visual/cases.js", "visual/api-cases.js", "types/misuse.js"]
 }
