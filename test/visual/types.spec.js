@@ -25,7 +25,8 @@ function readDeclarations() {
   src.forEachChild((node) => {
     if (ts.isInterfaceDeclaration(node)) {
       methods[node.name.text] = node.members
-        .filter(ts.isMethodSignature)
+        .filter((m) => ts.isMethodSignature(m) ||
+          (ts.isPropertySignature(m) && m.type && ts.isFunctionTypeNode(m.type)))
         .map((m) => m.name.getText(src));
     } else if (ts.isFunctionDeclaration(node) && node.name) {
       exportsList.push(node.name.text);
@@ -40,7 +41,11 @@ test('declared methods exist on dbox, the chart and every layer', async ({ page 
   const decl = readDeclarations();
   for (const name of ['Chart', 'Layer'].concat(LAYERS)) {
     expect(decl.methods[name], name + ' is declared').toBeTruthy();
+    expect(decl.methods[name].length, name + ' declares methods').toBeGreaterThan(0);
   }
+  expect(decl.exports.slice().sort()).toEqual(
+    ['bars', 'chart', 'heatmap', 'leaflet', 'scatter', 'spineplot', 'timeline']
+  );
   await page.goto('/test/visual/plain.html');
 
   const found = await page.evaluate(
