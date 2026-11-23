@@ -1,0 +1,56 @@
+{
+  "Bars": [
+    "barFill",
+    "format",
+    "id",
+    "legend",
+    "maxThickness",
+    "sortBy",
+    "tip"
+  ],
+  "Chart": [
+    "addStyle",
+    "destroy",
+    "legendScrollHint",
+    "legendTitle"
+  ],
+  "Heatmap": [
+    "borderRadius",
+    "cellGap",
+    "tip"
+  ],
+  "Leaflet": [
+    "labels"
+  ],
+  "Scatter": [
+    "id",
+    "idName",
+    "labels",
+    "magnitude",
+    "magnitudeRange",
+    "opacity",
+    "properties",
+    "radius",
+    "radiusRange",
+    "regression",
+    "select",
+    "selectAll",
+    "tip"
+  ],
+  "Spineplot": [
+    "format",
+    "id",
+    "legend",
+    "orientation",
+    "sortBy",
+    "tip"
+  ],
+  "Timeline": [
+    "curve",
+    "fill",
+    "markers",
+    "parseDate",
+    "tip",
+    "y"
+  ]
+}
