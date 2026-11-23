@@ -72,6 +72,23 @@ test('data can be a CSV file', async ({ page }) => {
   };
 });
 
+test('the --dbox-axis, --dbox-text-muted and --dbox-text variables restyle a chart', async ({ page }) => {
+  await draw(page, 'themeVariables');
+  const got = await page.evaluate(() => ({
+    axis: getComputedStyle(document.querySelector('#chart .domain')).stroke,
+    tick: getComputedStyle(document.querySelector('#chart .tick text')).fill,
+    legendTitle: getComputedStyle(document.querySelector('#chart .legend-title')).fill
+  }));
+  expect(got.axis).toBe('rgb(1, 2, 3)');
+  expect(got.tick).toBe('rgb(7, 8, 9)');
+  expect(got.legendTitle).toBe('rgb(4, 5, 6)');
+  verdicts.themeVariables = {
+    verdict: 'kept',
+    member: 'the --dbox-* theme variables (rule in AGENTS.md)',
+    evidence: 'with --dbox-axis rgb(1, 2, 3), --dbox-text rgb(4, 5, 6) and --dbox-text-muted rgb(7, 8, 9) set on #chart, an axis line strokes ' + got.axis + ', a tick label fills ' + got.tick + ' and the legend title fills ' + got.legendTitle
+  };
+});
+
 test('bars colour their marks with a d3 scale', async ({ page }) => {
   await draw(page, 'barsColorScale');
   // The case draws south first, and the scale gives south the second colour.

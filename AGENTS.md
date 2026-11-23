@@ -4,7 +4,10 @@ dbox is a chart library on d3 v4, shipped as one UMD bundle (`dist/dbox.js`) tha
 
 ## Build
 
-Run `~/code/dboxjs/build.sh`. It runs rollup, prettier and uglify, and it stops if the chart symlinks in `node_modules/@dboxjs/` are lost.
+1. Link `node_modules/@dboxjs/{bars,heatmap,scatter,spineplot,timeline}` to sibling checkouts of those chart repos. The build stops if a link is missing.
+2. `npx rollup -c rollup.config.js`
+3. `npx prettier@2.8.8 --single-quote --write dist/dbox.js`
+4. `npx uglifyjs ./dist/dbox.js -c -m -o ./dist/dbox.min.js`
 
 ## Test
 
@@ -23,12 +26,10 @@ Check each rule against the evidence in its comment before you rely on it.
   <!-- evidence: dependencies.d3 is ^4.13.0 -->
 - End a layer's settings with `.end()` to get back to the chart, then `.draw()`. This works from 0.2.1 on.
   <!-- evidence: packaging.spec.js -->
-- Make colours follow the entity, not its rank: pass a `d3.scaleOrdinal()` with an explicit domain.
-  <!-- evidence: the bars gallery case -->
-- Pass colours as an array of hex strings. Only bars also take a d3 ordinal scale, and only with its domain set.
-  <!-- evidence: test/visual/api.spec.js colour-scale verdicts: bars follow the scale; timeline, scatter and spineplot rebuild their colours and ignore it -->
-- Theme with the `--dbox-*` variables, not inline overrides.
-  <!-- evidence: contract.spec.js -->
+- Make colours follow the entity, not its rank. In bars, pass a `d3.scaleOrdinal()` with its domain set. Timeline, scatter and spineplot take only an array of colours, handed out in the order each category is first drawn, so keep that order stable (for example, keep a filtered-out series in the list). Pass colours as an array of hex strings everywhere else.
+  <!-- evidence: test/visual/api.spec.js "bars colour their marks with a d3 scale"; timeline.js:285-287 and :33, scatter.js:318-321 and :517, spineplot.js:272-275 and :420 build d3.scaleOrdinal(config.colors) with no domain, so a colour goes to a category when it is first looked up; their scale verdicts are in test/types/api-verdicts.json -->
+- Theme with the CSS variables `--dbox-text`, `--dbox-text-secondary`, `--dbox-text-muted`, `--dbox-axis`, `--dbox-grid`, `--dbox-surface`, `--dbox-tooltip-bg`, `--dbox-tooltip-text` and `--dbox-tooltip-border`, set on the chart's container or an ancestor.
+  <!-- evidence: test/visual/api.spec.js "the --dbox-axis, --dbox-text-muted and --dbox-text variables restyle a chart" sets three of them and checks the axis stroke, the tick label fill and the legend title fill; the rest are read in lib/chart.js:24-31 and :69 and :195 -->
 - Don't copy 0.1.9 workarounds, such as a `window.require` stand-in.
   <!-- evidence: packaging.spec.js -->
 - Don't use radar, distro or treemap: they are not maintained.

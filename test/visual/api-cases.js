@@ -12,14 +12,14 @@
   };
   var cat = [{ k: 'south', v: 3 }, { k: 'north', v: 5 }, { k: 'east', v: 4 }];
 
-  function bars() {
+  function bars(extra) {
     return dbox
-      .chart({
+      .chart(Object.assign({
         size: size,
         xAxis: { enabled: true, scale: 'band' },
         yAxis: { enabled: true, scale: 'linear', minZero: true },
         legendEnabled: false
-      })
+      }, extra))
       .bindTo('#chart');
   }
 
@@ -41,6 +41,17 @@
     csvBars: function () {
       var c = bars().data({ csv: 'fixtures/prodes.csv' });
       c.layer(dbox.bars).x('year').y('km2');
+      c.draw();
+    },
+    themeVariables: function () {
+      // The legend title is text --dbox-text colours; tick labels follow --dbox-text-muted.
+      var el = document.getElementById('chart');
+      el.style.setProperty('--dbox-axis', 'rgb(1, 2, 3)');
+      el.style.setProperty('--dbox-text', 'rgb(4, 5, 6)');
+      el.style.setProperty('--dbox-text-muted', 'rgb(7, 8, 9)');
+      var c = bars({ legendEnabled: true, legendTitle: 'Region' }).data({ raw: cat });
+      c.legend(['north', 'south', 'east'].map(function (n) { return { name: n, active: true }; }));
+      c.layer(dbox.bars).x('k').y('v').fill('k').colors(scale());
       c.draw();
     },
     barsColorScale: function () {

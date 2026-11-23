@@ -38,6 +38,11 @@
     "member": "Spineplot.colors(colors: Colors) takes a scale; narrowed to string[]",
     "evidence": "first g.division rect fill is rgb(31, 119, 180), the default; the scale gives rgb(235, 104, 52)"
   },
+  "themeVariables": {
+    "verdict": "kept",
+    "member": "the --dbox-* theme variables (rule in AGENTS.md)",
+    "evidence": "with --dbox-axis rgb(1, 2, 3), --dbox-text rgb(4, 5, 6) and --dbox-text-muted rgb(7, 8, 9) set on #chart, an axis line strokes rgb(1, 2, 3), a tick label fills rgb(7, 8, 9) and the legend title fills rgb(4, 5, 6)"
+  },
   "timelineColorScale": {
     "verdict": "dropped",
     "member": "Timeline.colors(colors: Colors) takes a scale; narrowed to string[]",
