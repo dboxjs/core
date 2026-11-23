@@ -1,3 +1,4 @@
+// @ts-check
 /*
  * One case per chart type, drawn the way a host like Vpress drives dbox:
  * data and colours from the host, no addStyle, so what shows is dbox's own
@@ -158,6 +159,7 @@
         )
         .bindTo('#chart')
         .data({ raw: F.r06.map(function (d) { return { race: d.race, area: d.area, people: d.people }; }) });
+      // @ts-expect-error not maintained, so not typed
       c.layer(dbox.treemap).nestBy(['race', 'area']).size('people').colors(CAT.slice(0, 5));
       c.draw();
     },
@@ -174,6 +176,7 @@
         )
         .bindTo('#chart')
         .data({ raw: F.r09 });
+      // @ts-expect-error not maintained, so not typed
       c.layer(dbox.distro).x('region').y('life').fill('region').colors(CAT);
       c.draw();
     },
@@ -189,6 +192,7 @@
         .chart(base({ xAxis: { enabled: false }, yAxis: { enabled: false }, legendEnabled: false }))
         .bindTo('#chart')
         .data({ raw: rows });
+      // @ts-expect-error not maintained, so not typed
       c.layer(dbox.radar).polygonsFrom('area').axesFrom('race').valuesFrom('pct').colors(CAT.slice(0, 5));
       c.draw();
     },

@@ -59,3 +59,10 @@ test('every entry file package.json names exists', () => {
   const missing = named.filter((entry) => !fs.existsSync(path.join(root, entry.split(': ')[1])));
   expect(missing).toEqual([]);
 });
+
+test('the package ships its declarations', () => {
+  const out = require('child_process').execSync('npm pack --dry-run --json --ignore-scripts', { cwd: root, encoding: 'utf8' });
+  const files = JSON.parse(out)[0].files.map((f) => f.path);
+  expect(files).toContain('index.d.ts');
+  expect(require('../../package.json').types).toBe('index.d.ts');
+});

@@ -1,0 +1,241 @@
+// Types for dbox 0.2. The UMD bundle puts everything on the dbox global.
+export as namespace dbox;
+
+export type Row = Record<string, any>;
+
+/** The space around the plot, in px. */
+export interface Margin {
+  top: number;
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+/** The chart's outer size in px, with the margins inside it. */
+export interface Size {
+  width: number;
+  height: number;
+  margin: Margin;
+}
+
+/** One axis: whether it shows, what kind of scale it uses and its title. */
+export interface AxisConfig {
+  /** Draw the axis. */
+  enabled: boolean;
+  /** The scale: 'band' for categories, 'linear' for numbers, 'time' for dates. */
+  scale?: 'band' | 'linear' | 'time';
+  /** The axis title. */
+  text?: string;
+  /** Start a linear axis at zero. */
+  minZero?: boolean;
+}
+
+/** Where a choropleth gets its shapes, and how to read them. */
+export interface TopojsonConfig {
+  /** Where to load the TopoJSON file from. */
+  url: string;
+  /** The map centre as [longitude, latitude]. */
+  center: [number, number];
+  /** The names of the objects to draw from the file. */
+  objects: string[];
+  /** The starting zoom level. */
+  zoom: number;
+  /** The lowest zoom level the user can reach. */
+  minZoom?: number;
+  /** The highest zoom level the user can reach. */
+  maxZoom?: number;
+  /** Reads the value a feature is matched on. */
+  parser: (feature: any) => string | number;
+  /** Reads a feature's id. */
+  id: (feature: any) => string;
+}
+
+/** The map behind a leaflet layer. */
+export interface MapConfig {
+  /** The shapes to draw. */
+  topojson: TopojsonConfig;
+  /** Formats the numbers in the colour legend. */
+  formatLegend?: (value: number) => string;
+}
+
+/** What chart() takes. */
+export interface ChartConfig {
+  /** The chart's size and margins. */
+  size: Size;
+  /** The x axis. */
+  xAxis?: AxisConfig;
+  /** The y axis. */
+  yAxis?: AxisConfig;
+  /** Show the legend. */
+  legendEnabled?: boolean;
+  /** The legend's title. */
+  legendTitle?: string;
+  /** The selector of the element to draw into. */
+  bindTo?: string;
+  /** The map, for a leaflet layer. */
+  map?: MapConfig;
+  /** Callbacks, such as load, called once the chart has drawn. */
+  events?: { load?: (chart: Chart) => void };
+}
+
+/** Data as rows. */
+export interface RawData {
+  /** One object per row. */
+  raw: Row[];
+}
+
+/** What data() takes. */
+export type ChartData = RawData;
+
+/** One entry of the legend a host passes in. */
+export interface LegendItem {
+  /** The series name. */
+  name: string;
+  /** Whether the series shows. */
+  active: boolean;
+}
+
+/** A colour scale: a function from a key to a colour. */
+export interface ColorScale {
+  (key: string): string;
+  /** The keys it covers. */
+  domain(): string[];
+  /** The colours it gives out. */
+  range(): string[];
+}
+
+/** An array of colours, or a scale. */
+export type Colors = string[] | ColorScale;
+
+/** What a layer module such as dbox.bars is; it is only ever passed to chart.layer(). */
+export interface LayerFactory<L> {
+  readonly __layer?: L;
+}
+
+/** What every layer has: end() goes back to the chart. */
+export interface Layer {
+  /** Finish this layer and go back to the chart. */
+  end(): Chart;
+}
+
+/** A chart. */
+export interface Chart {
+  /** Set the selector of the element to draw into. */
+  bindTo(selector: string): Chart;
+  /** Set the data to draw. */
+  data(data: ChartData): Chart;
+  /** Set the legend items a host controls. */
+  legend(items: LegendItem[]): Chart;
+  /** Set how the legend items toggle series. */
+  legendType(type: 'checkbox'): Chart;
+  /** Add a layer, such as dbox.bars, and get it back to configure. */
+  layer<L>(factory: LayerFactory<L>): L & Layer;
+  /** Draw the chart. */
+  draw(): Chart;
+}
+
+/** A bar chart layer. */
+export interface Bars {
+  /** The column on the x axis. */
+  x(column: string): this;
+  /** The column on the y axis. */
+  y(column: string): this;
+  /** The column the bar colours follow. */
+  fill(column: string): this;
+  /** The colours, in order, or a scale. */
+  colors(colors: Colors): this;
+  /** Stack bars made of these columns. */
+  stackBy(columns: string[]): this;
+  /** Draw a bar for each of these columns, side by side per group. */
+  groupBy(columns: string[]): this;
+}
+
+/** A line chart layer. */
+export interface Timeline {
+  /** The column on the x axis. */
+  x(column: string): this;
+  /** The columns drawn as lines. */
+  series(names: string[]): this;
+  /** The colours, in order, or a scale. */
+  colors(colors: Colors): this;
+  /** Value labels: 'last' (one at the end of each line) or 'all'. */
+  labels(mode: 'last' | 'all'): this;
+}
+
+/** A heatmap layer. */
+export interface Heatmap {
+  /** The column on the x axis. */
+  x(column: string): this;
+  /** The column on the y axis. */
+  y(column: string): this;
+  /** The column the cell colours follow. */
+  fill(column: string): this;
+  /** The colours, from the lowest value to the highest. */
+  colors(colors: string[]): this;
+  /** The title of the colour legend. */
+  colorLegend(title: string): this;
+  /** Sort the x and y categories. */
+  sortBy(order: { x?: 'asc' | 'desc'; y?: 'asc' | 'desc' }): this;
+  /** How values map to colours: 'diverging' is centred on options.midpoint. */
+  colorScale(type: 'diverging', options: { midpoint: number }): this;
+  /** Print each cell's value inside it. */
+  labels(on: boolean): this;
+}
+
+/** A scatter plot layer. */
+export interface Scatter {
+  /** The column on the x axis. */
+  x(column: string): this;
+  /** The column on the y axis. */
+  y(column: string): this;
+  /** The column the dot colours follow. */
+  fill(column: string): this;
+  /** Draw the figure the dots sit in. */
+  figure(): this;
+  /** The colours, in order, or a scale. */
+  colors(colors: Colors): this;
+}
+
+/** A spineplot layer: columns as wide as their category's total. */
+export interface Spineplot {
+  /** Stack the segments of these columns. */
+  stackBy(columns: string[]): this;
+  /** The column the segment colours follow. */
+  fill(column: string): this;
+  /** The column that sets the width of each category. */
+  value(column: string): this;
+  /** The column of categories. */
+  category(column: string): this;
+  /** The colours, in order, or a scale. */
+  colors(colors: Colors): this;
+}
+
+/** A choropleth layer on a Leaflet map. */
+export interface Leaflet {
+  /** The column that matches a row to a shape. */
+  id(column: string): this;
+  /** The column the shape colours follow. */
+  fill(column: string): this;
+  /** The opacity of the shapes, 0 to 1. */
+  opacity(value: number): this;
+  /** The colours, from the lowest value to the highest. */
+  colors(colors: string[]): this;
+  /** The title of the colour legend. */
+  colorLegend(title: string): this;
+}
+
+/** Create a chart. */
+export function chart(config: ChartConfig): Chart;
+
+/** The bar chart layer, for chart.layer(). */
+export const bars: LayerFactory<Bars>;
+/** The line chart layer, for chart.layer(). */
+export const timeline: LayerFactory<Timeline>;
+/** The heatmap layer, for chart.layer(). */
+export const heatmap: LayerFactory<Heatmap>;
+/** The scatter plot layer, for chart.layer(). */
+export const scatter: LayerFactory<Scatter>;
+/** The spineplot layer, for chart.layer(). */
+export const spineplot: LayerFactory<Spineplot>;
+/** The choropleth layer, for chart.layer(). */
+export const leaflet: LayerFactory<Leaflet>;

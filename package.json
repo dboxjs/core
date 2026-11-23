@@ -8,9 +8,10 @@
     "build": "rollup -c rollup.config.js; uglifyjs ./dist/dbox.js -c -m -o ./dist/dbox.min.js",
     "dev": "rollup -c rollup.config.dev.js -w",
     "docs": "jsdoc -c jsdocs.config.json",
-    "test": "playwright test",
+    "test": "npm run typecheck && playwright test",
     "test:update": "playwright test --update-snapshots",
-    "gallery": "node test/visual/serve.cjs"
+    "gallery": "node test/visual/serve.cjs",
+    "typecheck": "tsc -p test/tsconfig.json"
   },
   "repository": {
     "type": "git",
@@ -31,7 +32,8 @@
   "files": [
     "lib",
     "dist",
-    "docs"
+    "docs",
+    "index.d.ts"
   ],
   "homepage": "https://github.com/dboxjs/dbox#readme",
   "prettier": {
@@ -76,10 +78,12 @@
     "rollup-plugin-legacy": "^1.0.0",
     "rollup-plugin-node-resolve": "^2.1.1",
     "rollup-watch": "^2.5.0",
+    "typescript": "5.9.3",
     "uglify-js": "^2.8.10"
   },
   "directories": {
     "doc": "docs",
     "test": "test"
-  }
+  },
+  "types": "index.d.ts"
 }
