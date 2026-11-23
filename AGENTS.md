@@ -4,7 +4,7 @@ dbox is a chart library on d3 v4, shipped as one UMD bundle (`dist/dbox.js`) tha
 
 ## Build
 
-1. Link `node_modules/@dboxjs/{bars,heatmap,scatter,spineplot,timeline}` to sibling checkouts of those chart repos. The build stops if a link is missing.
+1. Link `node_modules/@dboxjs/{bars,heatmap,leaflet,scatter,spineplot,timeline}` to sibling checkouts of those chart repos. Nothing in the build checks that they are links: if `npm install` has put a published package there instead, the build bundles that copy. Check with `ls -l node_modules/@dboxjs`.
 2. `npx rollup -c rollup.config.js`
 3. `npx prettier@2.8.8 --single-quote --write dist/dbox.js`
 4. `npx uglifyjs ./dist/dbox.js -c -m -o ./dist/dbox.min.js`
